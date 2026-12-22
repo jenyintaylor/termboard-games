@@ -17,9 +17,11 @@ ENV PATH="/usr/local/cargo/bin:${PATH}" \
     RUSTUP_HOME="/usr/local/rustup"
 
 RUN rustup component add rustfmt clippy \
+    && toolchain_bin="$(dirname "$(find /usr/local/rustup/toolchains -maxdepth 3 -path '*/bin/rustc' | head -n 1)")" \
+    && ln -sfn "${toolchain_bin}"/* /usr/local/cargo/bin/ \
     && chmod -R a+rX /usr/local/cargo /usr/local/rustup \
-    && mkdir -p /tmp/cargo \
-    && chown -R 1000:1000 /tmp/cargo
+    && mkdir -p /tmp/cargo /tmp/h2-home \
+    && chown -R 1000:1000 /tmp/cargo /tmp/h2-home
 
 USER 1000:1000
 WORKDIR /sandbox
