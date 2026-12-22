@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""Real-PTY end-to-end verification of Vim controls, modes, promotions, resize, and teardown."""
+
+import fcntl
+import os
+import pty
+import re
+import select
+import signal
+import struct
+import subprocess
+import sys
+import termios
+import time
+
+BIN = "./target/release/termchess"
+CSI_RE = re.compile(r"\x1b\[([0-9;?]*)([A-Za-z])")
+
+
+class VtScreen:
+    """Minimal ANSI screen buffer tracking cursor placement and cell text for PTY assertions."""
+
+    def __init__(self, cols: int, rows: int) -> None:
+        self.cols = cols
+        self.rows = rows
+        self.cx = 0
+        self.cy = 0
+        self.grid = [[" "] * cols for _ in range(rows)]
+        self.pending = ""
+
+    def resize(self, cols: int, rows: int) -> None:
+        """Reset screen dimensions to match a SIGWINCH resize."""
+        self.cols = cols
+        self.rows = rows
+        self.cx = 0
+        self.cy = 0
+        self.grid = [[" "] * cols for _ in range(rows)]
+
+    def feed(self, chunk: str) -> None:
+        """Apply ANSI escape sequences and text onto the virtual screen grid."""
+        data = self.pending + chunk
+        self.pending = ""
+        i = 0
+        n = len(data)
+        while i < n:
+            if data[i] == "\x1b":
+                if i + 1 >= n:
+                    self.pending = data[i:]
+                    break
+                if data[i + 1] == "[":
+                    match = CSI_RE.match(data, i)
+                    if not match:
+                        if n - i < 24:
+                            self.pending = data[i:]
+                            break
+                        i += 1
+                        continue
+                    params, cmd = match.group(1), match.group(2)
+                    self._apply_csi(params, cmd)
+                    i = match.end()
+                    continue
+                i += 2
+                continue
+            ch = data[i]
+            i += 1
+            if ch == "\r":
+                self.cx = 0
+            elif ch == "\n":
+                self.cy = min(self.rows - 1, self.cy + 1)
+                self.cx = 0
+            elif ord(ch) >= 32:
+                if 0 <= self.cy < self.rows and 0 <= self.cx < self.cols:
+                    self.grid[self.cy][self.cx] = ch
+                    self.cx += 1
+
+    def _apply_csi(self, params: str, cmd: str) -> None:
+        if cmd in ("H", "f"):
+            parts = params.split(";") if params else []
+            r = int(parts[0]) - 1 if len(parts) >= 1 and parts[0].isdigit() else 0
+            c = int(parts[1]) - 1 if len(parts) >= 2 and parts[1].isdigit() else 0
+            self.cy = max(0, min(self.rows - 1, r))
+            self.cx = max(0, min(self.cols - 1, c))
+        elif cmd == "J" and params in ("2", ""):
+            self.grid = [[" "] * self.cols for _ in range(self.rows)]
+
+    def text(self) -> str:
+        """Return the full visible screen contents as newline-joined rows."""
+        return "\n".join("".join(row) for row in self.grid)
+
+
+class PtySession:
+    """Manages a live child process attached to a real Linux PTY with window size control."""
+
+    def __init__(self, args: list[str], cols: int = 100, rows: int = 32) -> None:
+        self.master, self.slave = pty.openpty()
+        self.orig_attrs = termios.tcgetattr(self.slave)
+        self.set_size(cols, rows)
+        self.screen = VtScreen(cols, rows)
+        self.raw_log = bytearray()
+        self.proc = subprocess.Popen(
+            [BIN, *args],
+            stdin=self.slave,
+            stdout=self.slave,
+            stderr=self.slave,
+            close_fds=True,
+        )
+
+    def set_size(self, cols: int, rows: int) -> None:
+        """Set PTY window dimensions via TIOCSWINSZ."""
+        winsz = struct.pack("HHHH", rows, cols, 0, 0)
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, winsz)
+
+    def resize(self, cols: int, rows: int) -> None:
+        """Update PTY dimensions and notify the child with SIGWINCH."""
+        self.set_size(cols, rows)
+        self.screen.resize(cols, rows)
+        os.kill(self.proc.pid, signal.SIGWINCH)
+
+    def send(self, payload: bytes) -> None:
+        """Write raw keystrokes to the PTY master."""
+        os.write(self.master, payload)
+
+    def pump(self, seconds: float) -> None:
+        """Drain PTY output into the virtual screen for up to `seconds`."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            timeout = max(0.01, min(0.05, end - time.monotonic()))
+            rlist, _, _ = select.select([self.master], [], [], timeout)
+            if not rlist:
+                if self.proc.poll() is not None:
+                    break
+                continue
+            try:
+                data = os.read(self.master, 8192)
+            except OSError:
+                break
+            if not data:
+                break
+            self.raw_log.extend(data)
+            self.screen.feed(data.decode("utf-8", errors="replace"))
+
+    def wait_for(self, needle: str, timeout: float = 3.0) -> str:
+        """Wait until `needle` appears on the rendered virtual terminal screen."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            txt = self.screen.text()
+            if needle in txt:
+                return txt
+            self.pump(0.05)
+        raise AssertionError(f"Timed out waiting for {needle!r}; screen was:\n{self.screen.text()}")
+
+    def close_and_verify(self, quit_key: bytes = b"q", max_exit_s: float = 1.5) -> None:
+        """Quit cleanly, assert exit code 0, alt-screen teardown, and termios restoration."""
+        t0 = time.monotonic()
+        self.send(quit_key)
+        while self.proc.poll() is None and (time.monotonic() - t0) < max_exit_s:
+            self.pump(0.05)
+        self.pump(0.05)
+        rc = self.proc.poll()
+        if rc is None:
+            self.proc.kill()
+            self.proc.wait()
+            raise AssertionError("Process failed to exit cleanly after quit command")
+        if rc != 0:
+            raise AssertionError(f"Expected exit code 0, got {rc}")
+
+        raw_bytes = bytes(self.raw_log)
+        if b"\x1b[?25h" not in raw_bytes or b"\x1b[?1049l" not in raw_bytes:
+            raise AssertionError("Missing cursor-show or alternate-screen restore escape sequence")
+
+        final_attrs = termios.tcgetattr(self.slave)
+        lflag = final_attrs[3]
+        if not (lflag & termios.ECHO) or not (lflag & termios.ICANON):
+            raise AssertionError("PTY termios ECHO/ICANON flags were not restored on exit")
+
+        os.close(self.master)
+        os.close(self.slave)
+
+
+def test_hvh_vim_controls_and_teardown() -> None:
+    """Verify hjkl movement, Space select, u unselect, illegal target reject, and e4 move."""
+    sess = PtySession(["--mode", "hvh"], 100, 32)
+    sess.wait_for("TERMCHESS | Chess | HvH")
+    sess.wait_for("Cursor: e2 (White Pawn)")
+
+    sess.send(b" ")
+    sess.wait_for("Select: e2 (2 legal)")
+
+    sess.send(b"u")
+    sess.wait_for("Selection cleared")
+    sess.wait_for("Select: none")
+
+    sess.send(b" kkk ")
+    sess.wait_for("Illegal target e5 for e2")
+
+    sess.send(b"j ")
+    sess.wait_for("1. e4")
+    sess.wait_for("Black to move")
+
+    sess.send(b"r")
+    sess.wait_for("Match restarted")
+    sess.wait_for("White to move")
+
+    sess.close_and_verify()
+
+
+def test_promotion_over_pty() -> None:
+    """Verify keyboard promotion modal and Rook underpromotion giving check over PTY."""
+    fen = "4k3/P7/8/8/8/8/8/4K3 w - - 0 1"
+    sess = PtySession(["--mode", "hvh", "--fen", fen], 100, 32)
+    sess.wait_for("TERMCHESS | Chess | HvH")
+
+    sess.send(b"hhhhkkkkk ")
+    sess.wait_for("Select: a7")
+
+    sess.send(b"k ")
+    sess.wait_for("PROMOTE PAWN")
+
+    sess.send(b"r")
+    sess.wait_for("a8=R+")
+    sess.wait_for("CHECK: Black to move")
+    sess.close_and_verify()
+
+
+def test_avh_human_move_and_ai_reply() -> None:
+    """Verify AvH plays human opening move and receives non-blocking AI response."""
+    sess = PtySession(
+        ["--mode", "avh", "--side", "white", "--depth", "4", "--time-ms", "150", "--tt-mb", "2"],
+        100,
+        32,
+    )
+    sess.wait_for("AvH (You: White)")
+    sess.send(b" kk ")
+    sess.wait_for("1. e4")
+    sess.wait_for("AI d", timeout=4.0)
+    sess.wait_for("White to move", timeout=4.0)
+    sess.close_and_verify()
+
+
+def test_ava_autonomous_pause_step_and_cancel() -> None:
+    """Verify AvA plays autonomously, pauses with p, steps with n, and exits promptly."""
+    sess = PtySession(
+        [
+            "--mode",
+            "ava",
+            "--depth",
+            "3",
+            "--time-ms",
+            "80",
+            "--ava-delay-ms",
+            "20",
+            "--tt-mb",
+            "2",
+        ],
+        100,
+        32,
+    )
+    sess.wait_for("TERMCHESS | Chess | AvA")
+    sess.wait_for("2.", timeout=5.0)
+
+    sess.send(b"p")
+    sess.wait_for("AvA PAUSED")
+    sess.pump(0.2)
+    paused_screen = sess.screen.text()
+    match_before = re.search(r"Ply:\s*(\d+)", paused_screen)
+    if not match_before:
+        raise AssertionError(f"Missing Ply counter while paused:\n{paused_screen}")
+    ply_before = int(match_before.group(1))
+
+    sess.send(b"n")
+    sess.wait_for(f"Ply: {ply_before + 1}", timeout=3.0)
+    sess.pump(0.25)
+    after_screen = sess.screen.text()
+    if "AvA PAUSED" not in after_screen:
+        raise AssertionError(f"Expected AvA to remain paused after single step:\n{after_screen}")
+    sess.close_and_verify(quit_key=b"\x03", max_exit_s=1.0)
+
+
+def test_live_resize_and_small_viewport() -> None:
+    """Verify SIGWINCH live resizing across large, medium, tiny, and too-small viewports."""
+    sess = PtySession(["--mode", "hvh"], 100, 32)
+    sess.wait_for("TERMCHESS | Chess | HvH")
+
+    sess.resize(80, 24)
+    sess.wait_for("TERMCHESS | Chess | HvH")
+
+    sess.resize(44, 14)
+    sess.wait_for("TERMCHESS")
+
+    sess.resize(26, 9)
+    sess.wait_for("Too small: 26x9")
+
+    sess.resize(100, 32)
+    sess.wait_for("Cursor: e2 (White Pawn)")
+    sess.close_and_verify()
+
+
+def test_fail_closed_cli() -> None:
+    """Verify malformed FEN and non-TTY interactive invocation fail closed with non-zero status."""
+    bad_fen = subprocess.run(
+        [BIN, "--fen", "not-a-valid-fen", "--once"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if bad_fen.returncode == 0 or "invalid --fen" not in bad_fen.stderr:
+        raise AssertionError(f"Expected fail-closed FEN rejection, got {bad_fen}")
+
+    no_tty = subprocess.run(
+        [BIN, "--mode", "hvh"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if no_tty.returncode == 0 or "TTY" not in no_tty.stderr:
+        raise AssertionError(f"Expected fail-closed non-TTY error, got {no_tty}")
+
+
+def main() -> int:
+    """Execute all real-PTY end-to-end verification tests."""
+    tests = [
+        test_hvh_vim_controls_and_teardown,
+        test_promotion_over_pty,
+        test_avh_human_move_and_ai_reply,
+        test_ava_autonomous_pause_step_and_cancel,
+        test_live_resize_and_small_viewport,
+        test_fail_closed_cli,
+    ]
+    for fn in tests:
+        fn()
+        print(f"PTY PASS: {fn.__name__}")
+    print(f"ALL {len(tests)} REAL-PTY E2E TESTS PASSED")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

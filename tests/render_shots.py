@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Render real ANSI terminal frames of termchess into crisp PNG screenshots for visual audit."""
+
+import fcntl
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import struct
+import subprocess
+import termios
+import time
+
+from PIL import Image, ImageDraw, ImageFont
+
+BIN = "./target/release/termchess"
+OUT_DIR = Path("screenshots")
+FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+FONT_BOLD_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
+CSI_RE = re.compile(r"\x1b\[([0-9;?]*)([A-Za-z])")
+
+DEFAULT_FG = (232, 236, 242)
+DEFAULT_BG = (18, 21, 26)
+
+BASE16 = [
+    (0, 0, 0),
+    (205, 49, 49),
+    (13, 188, 121),
+    (229, 229, 16),
+    (36, 114, 200),
+    (188, 63, 188),
+    (17, 168, 205),
+    (229, 229, 229),
+    (102, 102, 102),
+    (241, 76, 76),
+    (35, 209, 139),
+    (245, 245, 67),
+    (59, 142, 234),
+    (214, 112, 214),
+    (41, 184, 219),
+    (255, 255, 255),
+]
+
+
+def xterm256_rgb(code: int) -> tuple[int, int, int]:
+    """Convert an ANSI 256-color palette index into an RGB tuple."""
+    if code < 16:
+        return BASE16[code]
+    if code < 232:
+        idx = code - 16
+        r = idx // 36
+        g = (idx % 36) // 6
+        b = idx % 6
+        steps = [0, 95, 135, 175, 215, 255]
+        return (steps[r], steps[g], steps[b])
+    gray = 8 + (code - 232) * 10
+    return (gray, gray, gray)
+
+
+class ColorVt:
+    """Color-aware ANSI cell grid capable of rendering to a PNG image."""
+
+    def __init__(self, cols: int, rows: int) -> None:
+        self.cols = cols
+        self.rows = rows
+        self.cx = 0
+        self.cy = 0
+        self.fg = DEFAULT_FG
+        self.bg = DEFAULT_BG
+        self.bold = False
+        self.dim = False
+        self.pending = ""
+        self.grid = [[(" ", DEFAULT_FG, DEFAULT_BG, False) for _ in range(cols)] for _ in range(rows)]
+
+    def feed(self, chunk: str) -> None:
+        """Parse ANSI CSI cursor/SGR codes and characters into the styled cell matrix."""
+        text = self.pending + chunk
+        self.pending = ""
+        i = 0
+        n = len(text)
+        while i < n:
+            if text[i] == "\x1b":
+                if i + 1 >= n:
+                    self.pending = text[i:]
+                    break
+                if text[i + 1] == "[":
+                    match = CSI_RE.match(text, i)
+                    if not match:
+                        if n - i < 32:
+                            self.pending = text[i:]
+                            break
+                        i += 1
+                        continue
+                    self._apply_csi(match.group(1), match.group(2))
+                    i = match.end()
+                    continue
+                i += 2
+                continue
+            ch = text[i]
+            i += 1
+            if ch == "\r":
+                self.cx = 0
+            elif ch == "\n":
+                self.cy = min(self.rows - 1, self.cy + 1)
+                self.cx = 0
+            elif ord(ch) >= 32:
+                if 0 <= self.cy < self.rows and 0 <= self.cx < self.cols:
+                    fg = tuple(int(c * 0.65) for c in self.fg) if self.dim else self.fg
+                    self.grid[self.cy][self.cx] = (ch, fg, self.bg, self.bold)
+                    self.cx += 1
+
+    def _apply_csi(self, params: str, cmd: str) -> None:
+        if cmd in ("H", "f"):
+            parts = params.split(";") if params else []
+            r = int(parts[0]) - 1 if len(parts) >= 1 and parts[0].isdigit() else 0
+            c = int(parts[1]) - 1 if len(parts) >= 2 and parts[1].isdigit() else 0
+            self.cy = max(0, min(self.rows - 1, r))
+            self.cx = max(0, min(self.cols - 1, c))
+        elif cmd == "J" and params in ("2", ""):
+            self.grid = [
+                [(" ", DEFAULT_FG, DEFAULT_BG, False) for _ in range(self.cols)]
+                for _ in range(self.rows)
+            ]
+        elif cmd == "m":
+            nums = [int(x) for x in params.split(";") if x.isdigit()] if params else [0]
+            j = 0
+            while j < len(nums):
+                code = nums[j]
+                if code == 0:
+                    self.fg = DEFAULT_FG
+                    self.bg = DEFAULT_BG
+                    self.bold = False
+                    self.dim = False
+                elif code == 1:
+                    self.bold = True
+                elif code == 2:
+                    self.dim = True
+                elif code == 39:
+                    self.fg = DEFAULT_FG
+                elif code == 49:
+                    self.bg = DEFAULT_BG
+                elif code == 38 and j + 2 < len(nums) and nums[j + 1] == 5:
+                    self.fg = xterm256_rgb(nums[j + 2])
+                    j += 2
+                elif code == 48 and j + 2 < len(nums) and nums[j + 1] == 5:
+                    self.bg = xterm256_rgb(nums[j + 2])
+                    j += 2
+                j += 1
+
+    def save_png(self, path: Path) -> None:
+        """Render the styled grid to a PNG image using DejaVu Sans Mono."""
+        font_reg = ImageFont.truetype(FONT_PATH, 16)
+        font_bold = ImageFont.truetype(FONT_BOLD_PATH, 16)
+        cw = 10
+        ch = 20
+        pad = 12
+        img = Image.new("RGB", (self.cols * cw + pad * 2, self.rows * ch + pad * 2), DEFAULT_BG)
+        draw = ImageDraw.Draw(img)
+
+        for r in range(self.rows):
+            y = pad + r * ch
+            for c in range(self.cols):
+                glyph, fg, bg, bold = self.grid[r][c]
+                x = pad + c * cw
+                if bg != DEFAULT_BG:
+                    draw.rectangle([x, y, x + cw - 1, y + ch - 1], fill=bg)
+                if glyph != " ":
+                    draw.text((x, y), glyph, fill=fg, font=font_bold if bold else font_reg)
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        img.save(path)
+
+
+def capture_once(args: list[str], cols: int, rows: int, out_path: Path) -> None:
+    """Capture a single --once frame from termchess and save it as PNG."""
+    raw = subprocess.check_output(
+        [BIN, *args, "--once", "--width", str(cols), "--height", str(rows)],
+        text=True,
+    )
+    vt = ColorVt(cols, rows)
+    vt.feed(raw)
+    vt.save_png(out_path)
+
+
+def capture_pty_interaction(args: list[str], keys: bytes, cols: int, rows: int, out_path: Path) -> None:
+    """Drive termchess over a real PTY, feed keystrokes, and render the live terminal frame."""
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+    proc = subprocess.Popen([BIN, *args], stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+    vt = ColorVt(cols, rows)
+
+    def drain(dur: float) -> None:
+        end = time.monotonic() + dur
+        while time.monotonic() < end:
+            rlist, _, _ = select.select([master], [], [], 0.03)
+            if not rlist:
+                continue
+            try:
+                chunk = os.read(master, 8192)
+            except OSError:
+                break
+            if not chunk:
+                break
+            vt.feed(chunk.decode("utf-8", errors="replace"))
+
+    drain(0.25)
+    os.write(master, keys)
+    drain(0.65)
+    vt.save_png(out_path)
+    os.write(master, b"q")
+    proc.wait(timeout=2.0)
+    os.close(master)
+    os.close(slave)
+
+
+def main() -> int:
+    """Generate the five visual verification screenshots across modes and viewports."""
+    capture_once(["--mode", "hvh"], 100, 32, OUT_DIR / "01_hvh_start_100x32.png")
+    capture_pty_interaction(
+        ["--mode", "hvh"],
+        b" ",
+        100,
+        32,
+        OUT_DIR / "02_hvh_selected_pty_100x32.png",
+    )
+    capture_once(
+        [
+            "--mode",
+            "avh",
+            "--fen",
+            "r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 4 6",
+        ],
+        100,
+        32,
+        OUT_DIR / "03_avh_midgame_100x32.png",
+    )
+    capture_once(
+        [
+            "--mode",
+            "ava",
+            "--fen",
+            "rnbqkbnr/ppp2ppp/3p4/1B2p3/4P3/8/PPPP1PPP/RNBQK1NR b KQkq - 1 3",
+        ],
+        80,
+        24,
+        OUT_DIR / "04_ava_check_80x24.png",
+    )
+    capture_once(["--mode", "hvh"], 44, 14, OUT_DIR / "05_small_viewport_44x14.png")
+    capture_pty_interaction(
+        ["--mode", "avh", "--side", "white", "--depth", "4", "--time-ms", "120", "--tt-mb", "2"],
+        b" kk ",
+        100,
+        32,
+        OUT_DIR / "06_avh_live_moves_100x32.png",
+    )
+
+    for p in sorted(OUT_DIR.glob("*.png")):
+        print(f"SHOT: {p} ({p.stat().st_size} bytes)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
