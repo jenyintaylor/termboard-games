@@ -144,15 +144,9 @@ impl ChessBoard {
         self.en_passant
     }
 
-    /// Sets the en passant target square and updates Zobrist hash incrementally.
+    /// Sets the en passant target square.
     pub fn set_en_passant(&mut self, ep: Option<Coord>) {
-        if let Some(prev) = self.en_passant {
-            self.hash ^= ZOBRIST.ep_file[prev.col as usize];
-        }
         self.en_passant = ep;
-        if let Some(next) = self.en_passant {
-            self.hash ^= ZOBRIST.ep_file[next.col as usize];
-        }
     }
 
     /// Returns the half-move reversible clock.
@@ -202,18 +196,20 @@ impl ChessBoard {
         }
     }
 
-    /// Recomputes the full Zobrist hash from scratch for verification and initialization.
+    /// Recomputes the full FIDE-compliant Zobrist hash from scratch for verification.
     pub fn compute_full_hash(&self) -> u64 {
         let mut h = ZOBRIST.castling[self.castling_rights as usize];
         if self.side_to_move == Side::Second {
             h ^= ZOBRIST.side_to_move;
         }
-        if let Some(ep) = self.en_passant {
-            h ^= ZOBRIST.ep_file[ep.col as usize];
-        }
         for (coord, p) in self.grid.iter_occupied() {
             let idx = (coord.row as usize) * 8 + (coord.col as usize);
             h ^= ZOBRIST.pieces[p.side.index()][p.kind.index()][idx];
+        }
+        if let Some(ep) = self.en_passant {
+            if attacks::has_legal_en_passant(self, ep) {
+                h ^= ZOBRIST.ep_file[ep.col as usize];
+            }
         }
         h
     }
@@ -250,10 +246,7 @@ impl ChessBoard {
         let prev_fullmove = self.fullmove_number;
         let prev_hash = self.hash;
 
-        if let Some(ep) = self.en_passant {
-            self.hash ^= ZOBRIST.ep_file[ep.col as usize];
-            self.en_passant = None;
-        }
+        self.en_passant = None;
 
         let mut captured_coord = to;
         let mut captured_piece = self.get(to);
@@ -295,9 +288,7 @@ impl ChessBoard {
 
         if moved_piece.kind == ChessPieceKind::Pawn && from.row.abs_diff(to.row) == 2 {
             let mid_row = (from.row + to.row) / 2;
-            let ep = Coord::new(mid_row, from.col);
-            self.en_passant = Some(ep);
-            self.hash ^= ZOBRIST.ep_file[ep.col as usize];
+            self.en_passant = Some(Coord::new(mid_row, from.col));
         }
 
         let new_castling = self.castling_rights & CASTLING_MASK[from_idx] & CASTLING_MASK[to_idx];
@@ -361,11 +352,8 @@ impl ChessBoard {
     /// Applies a null move (side flip + clear en passant) for search pruning.
     #[inline]
     pub fn make_null_move(&mut self) -> (Option<Coord>, u64) {
-        let prev_ep = self.en_passant;
+        let prev_ep = self.en_passant.take();
         let prev_hash = self.hash;
-        if let Some(ep) = self.en_passant.take() {
-            self.hash ^= ZOBRIST.ep_file[ep.col as usize];
-        }
         self.side_to_move = self.side_to_move.opponent();
         self.hash ^= ZOBRIST.side_to_move;
         (prev_ep, prev_hash)
@@ -411,6 +399,11 @@ impl Board for ChessBoard {
 
     #[inline]
     fn zobrist_hash(&self) -> u64 {
+        if let Some(ep) = self.en_passant {
+            if attacks::has_legal_en_passant(self, ep) {
+                return self.hash ^ ZOBRIST.ep_file[ep.col as usize];
+            }
+        }
         self.hash
     }
 }

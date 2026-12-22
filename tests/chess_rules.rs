@@ -233,3 +233,53 @@ fn incremental_zobrist_hash_matches_full_recompute_and_undo_restores_state() {
     assert_eq!(game.export_state(), initial_fen);
     assert_eq!(game.board().zobrist_hash(), initial_hash);
 }
+
+#[test]
+fn fen_rejects_invalid_en_passant_and_phantom_castling_and_parse_uci_is_utf8_safe() {
+    assert_eq!(
+        ChessGame::from_fen("4k3/8/8/8/3pK3/8/8/8 b - e3 0 1").err(),
+        Some(GameError::InvalidStateFormat)
+    );
+    assert_eq!(
+        ChessGame::from_fen("4k3/8/8/8/3p4/8/8/4K3 b - e3 0 1").err(),
+        Some(GameError::InvalidStateFormat)
+    );
+    assert_eq!(
+        ChessGame::from_fen("4k3/8/8/8/3pP3/8/4P3/4K3 b - e3 0 1").err(),
+        Some(GameError::InvalidStateFormat)
+    );
+    assert_eq!(
+        ChessGame::from_fen("4k3/8/8/8/8/8/8/4K3 w KQkq - 0 1").err(),
+        Some(GameError::InvalidStateFormat)
+    );
+    assert_eq!(parse_uci("aéa"), None);
+    assert_eq!(parse_uci("♕a"), None);
+}
+
+#[test]
+fn fide_threefold_repetition_ignores_unplayable_en_passant_after_double_pawn_push() {
+    let mut game = ChessGame::new();
+    for mv in [
+        "e2e4", "g8f6", "g1f3", "f6g8", "f3g1", "g8f6", "g1f3", "f6g8", "f3g1",
+    ] {
+        game.apply_action(parse_uci(mv).expect("uci"))
+            .expect("legal move");
+    }
+    assert_eq!(
+        game.status(),
+        GameStatus::Draw(DrawReason::ThreefoldRepetition)
+    );
+}
+
+#[test]
+fn san_emits_check_plus_even_when_capture_draws_by_insufficient_material() {
+    let mut game = ChessGame::from_fen("4k3/3p4/8/1B6/8/8/8/4K3 w - - 0 1").expect("valid FEN");
+    let rec = game
+        .apply_action(parse_uci("b5d7").expect("uci"))
+        .expect("legal capture");
+    assert_eq!(
+        game.status(),
+        GameStatus::Draw(DrawReason::InsufficientMaterial)
+    );
+    assert_eq!(rec.notation.as_str(), "Bxd7+");
+}

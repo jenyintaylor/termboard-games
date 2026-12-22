@@ -1,6 +1,6 @@
 //! Attack detection and material analysis queries over `ChessBoard`.
 
-use crate::core::{Coord, Side};
+use crate::core::{Action, Coord, Side};
 
 use super::board::{ChessBoard, CHESS_GEOMETRY};
 use super::piece::ChessPieceKind;
@@ -146,4 +146,47 @@ pub fn material_delta(board: &ChessBoard) -> i32 {
         }
     }
     delta
+}
+
+/// Returns true if the active side has at least one strictly legal en passant capture onto `ep`.
+pub fn has_legal_en_passant(board: &ChessBoard, ep: Coord) -> bool {
+    let mover = board.side_to_move();
+    let from_row = match mover {
+        Side::First => 3u8,
+        Side::Second => 4u8,
+    };
+    let expected_ep_row = match mover {
+        Side::First => 2u8,
+        Side::Second => 5u8,
+    };
+    if ep.row != expected_ep_row || board.get(ep).is_some() {
+        return false;
+    }
+    let Some(victim) = board.get(Coord::new(from_row, ep.col)) else {
+        return false;
+    };
+    if victim.side != mover.opponent() || victim.kind != ChessPieceKind::Pawn {
+        return false;
+    }
+    for dc in [-1i8, 1i8] {
+        let fc = ep.col as i8 + dc;
+        if !(0..8).contains(&fc) {
+            continue;
+        }
+        let from = Coord::new(from_row, fc as u8);
+        if let Some(p) = board.get(from) {
+            if p.side == mover && p.kind == ChessPieceKind::Pawn {
+                let mut probe = *board;
+                let act = Action::Move {
+                    from,
+                    to: ep,
+                    promotion: None,
+                };
+                if probe.make_move(act).is_some() && !probe.in_check(mover) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }

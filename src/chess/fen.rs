@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use crate::core::{Action, ActionList, Coord, GameError, GameStatus, InlineText, Side};
+use crate::core::{Action, ActionList, Coord, EndReason, GameError, GameStatus, InlineText, Side};
 
 use super::board::{ChessBoard, CASTLE_BK, CASTLE_BQ, CASTLE_WK, CASTLE_WQ};
 use super::piece::{ChessPiece, ChessPieceKind};
@@ -110,15 +110,22 @@ pub fn parse_fen(fen: &str) -> Result<ChessBoard, GameError> {
             rights |= bit;
         }
     }
+    if !castling_rights_match_pieces(&board, rights) {
+        return Err(GameError::InvalidStateFormat);
+    }
     board.set_castling_rights(rights);
 
     if ep_str != "-" {
         let ep = algebraic_to_coord(ep_str).ok_or(GameError::InvalidStateFormat)?;
-        let expected_row = match side {
-            Side::First => 2,
-            Side::Second => 5,
+        let (expected_row, victim_row, origin_row) = match side {
+            Side::First => (2u8, 3u8, 1u8),
+            Side::Second => (5u8, 4u8, 6u8),
         };
-        if ep.row != expected_row || board.get(ep).is_some() {
+        let victim = board.get(Coord::new(victim_row, ep.col));
+        let valid_victim =
+            victim.is_some_and(|p| p.side == side.opponent() && p.kind == ChessPieceKind::Pawn);
+        let empty_origin = board.get(Coord::new(origin_row, ep.col)).is_none();
+        if ep.row != expected_row || board.get(ep).is_some() || !valid_victim || !empty_origin {
             return Err(GameError::InvalidStateFormat);
         }
         board.set_en_passant(Some(ep));
@@ -238,7 +245,7 @@ pub fn format_uci(action: Action) -> InlineText<8> {
 /// Parses a UCI move string (e.g. `e2e4` or `e7e8q`) into an `Action::Move`.
 pub fn parse_uci(text: &str) -> Option<Action> {
     let trimmed = text.trim();
-    if trimmed.len() != 4 && trimmed.len() != 5 {
+    if !trimmed.is_ascii() || (trimmed.len() != 4 && trimmed.len() != 5) {
         return None;
     }
     let from = algebraic_to_coord(&trimmed[0..2])?;
@@ -350,14 +357,56 @@ pub fn format_san(
         }
     }
 
-    match status_after {
-        GameStatus::Win { .. } => {
-            out.push_char('#');
+    if matches!(
+        status_after,
+        GameStatus::Win {
+            reason: EndReason::Checkmate,
+            ..
         }
-        GameStatus::Check(_) => {
+    ) {
+        out.push_char('#');
+    } else if matches!(status_after, GameStatus::Check(_)) {
+        out.push_char('+');
+    } else {
+        let mut after_board = *board_before;
+        if after_board.make_move(action).is_some()
+            && after_board.in_check(after_board.side_to_move())
+        {
             out.push_char('+');
         }
-        _ => {}
     }
     out
+}
+
+fn castling_rights_match_pieces(board: &ChessBoard, rights: u8) -> bool {
+    let has_piece = |row: u8, col: u8, side: Side, kind: ChessPieceKind| {
+        board
+            .get(Coord::new(row, col))
+            .is_some_and(|p| p.side == side && p.kind == kind)
+    };
+    if (rights & CASTLE_WK) != 0
+        && (!has_piece(7, 4, Side::First, ChessPieceKind::King)
+            || !has_piece(7, 7, Side::First, ChessPieceKind::Rook))
+    {
+        return false;
+    }
+    if (rights & CASTLE_WQ) != 0
+        && (!has_piece(7, 4, Side::First, ChessPieceKind::King)
+            || !has_piece(7, 0, Side::First, ChessPieceKind::Rook))
+    {
+        return false;
+    }
+    if (rights & CASTLE_BK) != 0
+        && (!has_piece(0, 4, Side::Second, ChessPieceKind::King)
+            || !has_piece(0, 7, Side::Second, ChessPieceKind::Rook))
+    {
+        return false;
+    }
+    if (rights & CASTLE_BQ) != 0
+        && (!has_piece(0, 4, Side::Second, ChessPieceKind::King)
+            || !has_piece(0, 0, Side::Second, ChessPieceKind::Rook))
+    {
+        return false;
+    }
+    true
 }
