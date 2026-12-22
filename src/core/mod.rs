@@ -1,0 +1,18 @@
+//! Core object-oriented board-game abstractions shared across games.
+
+pub mod action;
+pub mod board;
+pub mod coord;
+pub mod game;
+pub mod piece;
+pub mod player;
+
+pub use action::{Action, ActionList, InlineText, MoveRecord, PromotionChoice};
+pub use board::{Board, GridBoard, ReserveSlot};
+pub use coord::{BoardGeometry, Coord, TopologyKind};
+pub use game::{DrawReason, EndReason, Game, GameError, GameStatus};
+pub use piece::{Piece, PieceView, Side};
+pub use player::{
+    AgentDecision, GameMode, HumanPlayer, MatchSession, Player, PlayerKind, SearchLimits,
+    SearchStats,
+};

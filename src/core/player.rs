@@ -1,0 +1,280 @@
+//! Polymorphic player contract, match modes, search limits, and `MatchSession`.
+
+use std::sync::atomic::AtomicBool;
+
+use super::action::{Action, InlineText, MoveRecord};
+use super::game::{Game, GameError};
+use super::piece::Side;
+
+/// Actor category controlling a side in a match.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+pub enum PlayerKind {
+    /// Controlled interactively via keyboard cursor commands.
+    Human,
+    /// Controlled autonomously by a search engine or policy agent.
+    Agent,
+}
+
+/// Supported three-mode match topology.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+pub enum GameMode {
+    /// Human versus Human.
+    HvH,
+    /// Agent versus Human with the human controlling `human_side`.
+    AvH {
+        /// Side assigned to the human player.
+        human_side: Side,
+    },
+    /// Agent versus Agent autonomous match.
+    AvA,
+}
+
+impl GameMode {
+    /// Returns a compact display label for the match mode.
+    #[inline]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::HvH => "HvH",
+            Self::AvH {
+                human_side: Side::First,
+            } => "AvH (You: White)",
+            Self::AvH {
+                human_side: Side::Second,
+            } => "AvH (You: Black)",
+            Self::AvA => "AvA",
+        }
+    }
+
+    /// Returns the player kind assigned to `side` under this mode.
+    #[inline]
+    pub const fn side_kind(self, side: Side) -> PlayerKind {
+        match self {
+            Self::HvH => PlayerKind::Human,
+            Self::AvH { human_side } => {
+                if side as u8 == human_side as u8 {
+                    PlayerKind::Human
+                } else {
+                    PlayerKind::Agent
+                }
+            }
+            Self::AvA => PlayerKind::Agent,
+        }
+    }
+}
+
+/// Explicit search resource caps enforced by every agent player.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct SearchLimits {
+    /// Maximum iterative-deepening search ply depth (`1..=64`).
+    pub max_depth: u8,
+    /// Wall-clock search budget in milliseconds (`10..=30000`).
+    pub max_time_ms: u64,
+    /// Hard node cap (`0` means bounded solely by depth and time).
+    pub max_nodes: u64,
+}
+
+impl SearchLimits {
+    /// Clamps limits to safe bounded operating ranges.
+    #[inline]
+    pub const fn clamped(self) -> Self {
+        let depth = if self.max_depth < 1 {
+            1
+        } else if self.max_depth > 64 {
+            64
+        } else {
+            self.max_depth
+        };
+        let time_ms = if self.max_time_ms < 10 {
+            10
+        } else if self.max_time_ms > 30_000 {
+            30_000
+        } else {
+            self.max_time_ms
+        };
+        Self {
+            max_depth: depth,
+            max_time_ms: time_ms,
+            max_nodes: self.max_nodes,
+        }
+    }
+}
+
+impl Default for SearchLimits {
+    fn default() -> Self {
+        Self {
+            max_depth: 8,
+            max_time_ms: 450,
+            max_nodes: 0,
+        }
+    }
+}
+
+/// Measured telemetry returned alongside an agent's chosen action.
+#[derive(Copy, Clone, Eq, PartialEq, Default, Debug)]
+pub struct SearchStats {
+    /// Deepest fully or partially searched iteration depth.
+    pub depth: u8,
+    /// Total search tree nodes visited (including quiescence).
+    pub nodes: u64,
+    /// Evaluation score from the acting side's perspective in centipawns.
+    pub score_cp: i32,
+    /// Wall-clock search duration in milliseconds.
+    pub elapsed_ms: u64,
+    /// Transposition table hits during this search.
+    pub tt_hits: u64,
+}
+
+/// Complete output of an agent player's turn computation.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct AgentDecision {
+    /// Chosen legal action.
+    pub action: Action,
+    /// Search telemetry for HUD display and benchmarking.
+    pub stats: SearchStats,
+}
+
+/// Fundamental player object contract implemented by human and AI actors.
+pub trait Player: Send {
+    /// Returns the player's display name.
+    fn name(&self) -> &str;
+
+    /// Returns whether this player is human or an autonomous agent.
+    fn kind(&self) -> PlayerKind;
+
+    /// Returns the side controlled by this player.
+    fn side(&self) -> Side;
+
+    /// Computes a legal action for autonomous agents, honoring `cancel` promptly.
+    fn choose_action(&mut self, game: &dyn Game, cancel: &AtomicBool) -> Option<AgentDecision>;
+
+    /// Resets any per-match internal player state such as transposition caches.
+    fn reset(&mut self) {}
+}
+
+/// Concrete human player actor whose moves arrive through interactive input.
+pub struct HumanPlayer {
+    name: InlineText<24>,
+    side: Side,
+}
+
+impl HumanPlayer {
+    /// Constructs a named human player assigned to `side`.
+    pub fn new(name: &str, side: Side) -> Self {
+        Self {
+            name: InlineText::from_str_trunc(name),
+            side,
+        }
+    }
+}
+
+impl Player for HumanPlayer {
+    #[inline]
+    fn name(&self) -> &str {
+        self.name.as_str()
+    }
+
+    #[inline]
+    fn kind(&self) -> PlayerKind {
+        PlayerKind::Human
+    }
+
+    #[inline]
+    fn side(&self) -> Side {
+        self.side
+    }
+
+    #[inline]
+    fn choose_action(&mut self, _game: &dyn Game, _cancel: &AtomicBool) -> Option<AgentDecision> {
+        None
+    }
+}
+
+/// Coordinator object owning an active `Game` and both participating `Player` objects.
+pub struct MatchSession {
+    game: Box<dyn Game>,
+    players: [Box<dyn Player>; 2],
+    mode: GameMode,
+}
+
+impl MatchSession {
+    /// Creates a new match session binding a game object to two player objects.
+    pub fn new(
+        game: Box<dyn Game>,
+        first_player: Box<dyn Player>,
+        second_player: Box<dyn Player>,
+        mode: GameMode,
+    ) -> Self {
+        Self {
+            game,
+            players: [first_player, second_player],
+            mode,
+        }
+    }
+
+    /// Returns an immutable reference to the active game object.
+    #[inline]
+    pub fn game(&self) -> &dyn Game {
+        self.game.as_ref()
+    }
+
+    /// Returns a mutable reference to the active game object.
+    #[inline]
+    pub fn game_mut(&mut self) -> &mut dyn Game {
+        self.game.as_mut()
+    }
+
+    /// Returns the configured match mode.
+    #[inline]
+    pub const fn mode(&self) -> GameMode {
+        self.mode
+    }
+
+    /// Returns the player controlling `side`.
+    #[inline]
+    pub fn player_for(&self, side: Side) -> &dyn Player {
+        self.players[side.index()].as_ref()
+    }
+
+    /// Returns the player whose turn it currently is.
+    #[inline]
+    pub fn active_player(&self) -> &dyn Player {
+        self.players[self.game.side_to_move().index()].as_ref()
+    }
+
+    /// Returns a mutable reference to the active player.
+    #[inline]
+    pub fn active_player_mut(&mut self) -> &mut dyn Player {
+        let idx = self.game.side_to_move().index();
+        self.players[idx].as_mut()
+    }
+
+    /// Returns true if the match is still running and the active player is human.
+    #[inline]
+    pub fn is_human_turn(&self) -> bool {
+        !self.game.status().is_terminal() && self.active_player().kind() == PlayerKind::Human
+    }
+
+    /// Returns true if the match is still running and the active player is an agent.
+    #[inline]
+    pub fn is_agent_turn(&self) -> bool {
+        !self.game.status().is_terminal() && self.active_player().kind() == PlayerKind::Agent
+    }
+
+    /// Applies an action to the underlying game object.
+    #[inline]
+    pub fn apply_action(&mut self, action: Action) -> Result<MoveRecord, GameError> {
+        self.game.apply_action(action)
+    }
+
+    /// Undoes the last action on the underlying game object.
+    #[inline]
+    pub fn undo_last(&mut self) -> bool {
+        self.game.undo_last()
+    }
+
+    /// Resets both participating players' internal state.
+    pub fn reset_players(&mut self) {
+        self.players[0].reset();
+        self.players[1].reset();
+    }
+}
