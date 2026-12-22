@@ -192,7 +192,9 @@ impl Player for HumanPlayer {
 /// Coordinator object owning an active `Game` and both participating `Player` objects.
 pub struct MatchSession {
     game: Box<dyn Game>,
-    players: [Box<dyn Player>; 2],
+    players: [Option<Box<dyn Player>>; 2],
+    names: [InlineText<24>; 2],
+    kinds: [PlayerKind; 2],
     mode: GameMode,
 }
 
@@ -204,9 +206,16 @@ impl MatchSession {
         second_player: Box<dyn Player>,
         mode: GameMode,
     ) -> Self {
+        let names = [
+            InlineText::from_str_trunc(first_player.name()),
+            InlineText::from_str_trunc(second_player.name()),
+        ];
+        let kinds = [first_player.kind(), second_player.kind()];
         Self {
             game,
-            players: [first_player, second_player],
+            players: [Some(first_player), Some(second_player)],
+            names,
+            kinds,
             mode,
         }
     }
@@ -229,35 +238,63 @@ impl MatchSession {
         self.mode
     }
 
-    /// Returns the player controlling `side`.
+    /// Returns the display name of the player controlling `side` even while checked out.
+    #[inline]
+    pub fn player_name(&self, side: Side) -> &str {
+        self.names[side.index()].as_str()
+    }
+
+    /// Returns the kind (`Human`/`Agent`) of the player controlling `side`.
+    #[inline]
+    pub const fn player_kind(&self, side: Side) -> PlayerKind {
+        self.kinds[side.index()]
+    }
+
+    /// Returns the player controlling `side`, if currently checked in.
     #[inline]
     pub fn player_for(&self, side: Side) -> &dyn Player {
-        self.players[side.index()].as_ref()
+        self.players[side.index()]
+            .as_deref()
+            .expect("player checked in")
     }
 
-    /// Returns the player whose turn it currently is.
+    /// Returns the player whose turn it currently is, if checked in.
     #[inline]
     pub fn active_player(&self) -> &dyn Player {
-        self.players[self.game.side_to_move().index()].as_ref()
+        self.player_for(self.game.side_to_move())
     }
 
-    /// Returns a mutable reference to the active player.
+    /// Returns a mutable reference to the active player, if checked in.
     #[inline]
     pub fn active_player_mut(&mut self) -> &mut dyn Player {
         let idx = self.game.side_to_move().index();
-        self.players[idx].as_mut()
+        self.players[idx].as_deref_mut().expect("player checked in")
+    }
+
+    /// Checks out `side`'s player object for isolated background thread execution.
+    #[inline]
+    pub fn checkout_player(&mut self, side: Side) -> Option<Box<dyn Player>> {
+        self.players[side.index()].take()
+    }
+
+    /// Returns a previously checked-out player object back to `side`.
+    #[inline]
+    pub fn checkin_player(&mut self, side: Side, player: Box<dyn Player>) {
+        self.players[side.index()] = Some(player);
     }
 
     /// Returns true if the match is still running and the active player is human.
     #[inline]
     pub fn is_human_turn(&self) -> bool {
-        !self.game.status().is_terminal() && self.active_player().kind() == PlayerKind::Human
+        !self.game.status().is_terminal()
+            && self.player_kind(self.game.side_to_move()) == PlayerKind::Human
     }
 
     /// Returns true if the match is still running and the active player is an agent.
     #[inline]
     pub fn is_agent_turn(&self) -> bool {
-        !self.game.status().is_terminal() && self.active_player().kind() == PlayerKind::Agent
+        !self.game.status().is_terminal()
+            && self.player_kind(self.game.side_to_move()) == PlayerKind::Agent
     }
 
     /// Applies an action to the underlying game object.
@@ -272,9 +309,13 @@ impl MatchSession {
         self.game.undo_last()
     }
 
-    /// Resets both participating players' internal state.
+    /// Resets both participating players' internal state when checked in.
     pub fn reset_players(&mut self) {
-        self.players[0].reset();
-        self.players[1].reset();
+        if let Some(p) = self.players[0].as_deref_mut() {
+            p.reset();
+        }
+        if let Some(p) = self.players[1].as_deref_mut() {
+            p.reset();
+        }
     }
 }

@@ -84,19 +84,21 @@ pub fn render_hud(buf: &mut ScreenBuffer, layout: &Layout, h: u16, view: &Render
     if delta > 0 {
         let _ = write!(
             line,
-            "Material: +{} {}",
+            "Mat: +{} {}  Ply: {}",
             delta,
-            game.side_label(Side::First)
+            game.side_label(Side::First),
+            game.ply_count()
         );
     } else if delta < 0 {
         let _ = write!(
             line,
-            "Material: +{} {}",
+            "Mat: +{} {}  Ply: {}",
             -delta,
-            game.side_label(Side::Second)
+            game.side_label(Side::Second),
+            game.ply_count()
         );
     } else {
-        let _ = write!(line, "Material: Even   Ply: {}", game.ply_count());
+        let _ = write!(line, "Material: Even  Ply: {}", game.ply_count());
     }
     buf.write_str(inner_x, y, inner_w, line.as_str(), Style::plain().dim());
     y += 1;

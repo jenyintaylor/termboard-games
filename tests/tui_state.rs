@@ -47,18 +47,6 @@ impl SessionFactory for ChessFactory {
         };
         MatchSession::new(Box::new(game), p1, p2, mode)
     }
-
-    fn create_agents(&self) -> [Box<dyn Player>; 2] {
-        let limits = SearchLimits {
-            max_depth: 3,
-            max_time_ms: 80,
-            max_nodes: 4_000,
-        };
-        [
-            Box::new(ChessAgent::new("AI-W", Side::First, limits, 1)),
-            Box::new(ChessAgent::new("AI-B", Side::Second, limits, 1)),
-        ]
-    }
 }
 
 #[test]

@@ -11,27 +11,29 @@ enum WorkerCommand {
     Think {
         generation: u64,
         side: Side,
+        player: Box<dyn Player>,
         game: Box<dyn Game>,
         cancel: Arc<AtomicBool>,
     },
-    ResetAgents,
     Shutdown,
 }
 
-/// Completed decision delivered asynchronously by the background agent worker.
+/// Completed decision and returned `Player` delivered asynchronously by the worker thread.
 pub struct WorkerReply {
     /// Request generation identifier used to discard stale pre-reset responses.
     pub generation: u64,
     /// Side for which this move was computed.
     pub side: Side,
+    /// Returned player object to check back into `MatchSession`.
+    pub player: Box<dyn Player>,
     /// Chosen legal decision, or `None` if no legal action exists.
     pub decision: Option<AgentDecision>,
 }
 
-/// Background single-thread executor keeping AI search off the interactive render hot path.
+/// Lazy single-thread executor keeping AI search off the interactive render hot path.
 pub struct AgentWorker {
-    tx: Sender<WorkerCommand>,
-    rx: Receiver<WorkerReply>,
+    tx: Option<Sender<WorkerCommand>>,
+    rx: Option<Receiver<WorkerReply>>,
     active_cancel: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
     generation: u64,
@@ -39,8 +41,22 @@ pub struct AgentWorker {
 }
 
 impl AgentWorker {
-    /// Spawns one dedicated worker thread owning reusable agent objects for both sides.
-    pub fn spawn(mut agents: [Box<dyn Player>; 2]) -> Self {
+    /// Creates an idle worker handle without spawning threads or allocating agent memory.
+    pub fn new() -> Self {
+        Self {
+            tx: None,
+            rx: None,
+            active_cancel: Arc::new(AtomicBool::new(false)),
+            handle: None,
+            generation: 0,
+            thinking: false,
+        }
+    }
+
+    fn ensure_spawned(&mut self) {
+        if self.tx.is_some() {
+            return;
+        }
         let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCommand>();
         let (rep_tx, rep_rx) = mpsc::channel::<WorkerReply>();
 
@@ -52,23 +68,21 @@ impl AgentWorker {
                         WorkerCommand::Think {
                             generation,
                             side,
+                            mut player,
                             game,
                             cancel,
                         } => {
-                            if cancel.load(Ordering::SeqCst) {
-                                continue;
-                            }
-                            let decision =
-                                agents[side.index()].choose_action(game.as_ref(), &cancel);
+                            let decision = if cancel.load(Ordering::SeqCst) {
+                                None
+                            } else {
+                                player.choose_action(game.as_ref(), &cancel)
+                            };
                             let _ = rep_tx.send(WorkerReply {
                                 generation,
                                 side,
+                                player,
                                 decision,
                             });
-                        }
-                        WorkerCommand::ResetAgents => {
-                            agents[0].reset();
-                            agents[1].reset();
                         }
                         WorkerCommand::Shutdown => break,
                     }
@@ -76,14 +90,9 @@ impl AgentWorker {
             })
             .expect("spawn agent worker thread");
 
-        Self {
-            tx: cmd_tx,
-            rx: rep_rx,
-            active_cancel: Arc::new(AtomicBool::new(false)),
-            handle: Some(handle),
-            generation: 0,
-            thinking: false,
-        }
+        self.tx = Some(cmd_tx);
+        self.rx = Some(rep_rx);
+        self.handle = Some(handle);
     }
 
     /// Returns true if an agent search for the current generation is currently in flight.
@@ -97,34 +106,35 @@ impl AgentWorker {
         self.generation = self.generation.wrapping_add(1);
         self.active_cancel.store(true, Ordering::SeqCst);
         self.thinking = false;
-        while self.rx.try_recv().is_ok() {}
+        if let Some(rx) = &self.rx {
+            while rx.try_recv().is_ok() {}
+        }
     }
 
-    /// Cancels active work and resets both agents' internal transposition caches.
-    pub fn reset(&mut self) {
-        self.cancel_active();
-        let _ = self.tx.send(WorkerCommand::ResetAgents);
-    }
-
-    /// Submits a new asynchronous search request for `side` on a cloned `game` snapshot.
-    pub fn start_think(&mut self, side: Side, game: Box<dyn Game>) {
+    /// Submits a checked-out `player` and cloned `game` snapshot for asynchronous search.
+    pub fn start_think(&mut self, side: Side, player: Box<dyn Player>, game: Box<dyn Game>) {
+        self.ensure_spawned();
         self.active_cancel.store(true, Ordering::SeqCst);
         self.generation = self.generation.wrapping_add(1);
         let req_cancel = Arc::new(AtomicBool::new(false));
         self.active_cancel = Arc::clone(&req_cancel);
         self.thinking = true;
-        let _ = self.tx.send(WorkerCommand::Think {
-            generation: self.generation,
-            side,
-            game,
-            cancel: req_cancel,
-        });
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(WorkerCommand::Think {
+                generation: self.generation,
+                side,
+                player,
+                game,
+                cancel: req_cancel,
+            });
+        }
     }
 
     /// Polls without blocking for a completed decision matching the active generation.
     pub fn poll_reply(&mut self) -> Option<WorkerReply> {
+        let rx = self.rx.as_ref()?;
         loop {
-            match self.rx.try_recv() {
+            match rx.try_recv() {
                 Ok(reply) if reply.generation == self.generation => {
                     self.thinking = false;
                     return Some(reply);
@@ -136,10 +146,18 @@ impl AgentWorker {
     }
 }
 
+impl Default for AgentWorker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Drop for AgentWorker {
     fn drop(&mut self) {
         self.active_cancel.store(true, Ordering::SeqCst);
-        let _ = self.tx.send(WorkerCommand::Shutdown);
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(WorkerCommand::Shutdown);
+        }
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }

@@ -4,9 +4,7 @@ use std::fmt::Write as _;
 use std::io;
 use std::time::{Duration, Instant};
 
-use crate::core::{
-    ActionList, Coord, GameMode, InlineText, MatchSession, Player, SearchStats, Side,
-};
+use crate::core::{ActionList, Coord, GameMode, InlineText, MatchSession, SearchStats, Side};
 
 use super::controller::default_cursor;
 use super::input::{decode_bytes, KeyEvent};
@@ -21,13 +19,10 @@ pub(crate) const MIN_AVA_DELAY_MS: u64 = 0;
 pub(crate) const MAX_AVA_DELAY_MS: u64 = 2000;
 pub(crate) const AVA_DELAY_STEP_MS: u64 = 100;
 
-/// Polymorphic factory building concrete games and player pairs for `TuiApp`.
+/// Polymorphic factory building concrete `MatchSession` objects for `TuiApp`.
 pub trait SessionFactory {
     /// Builds a fresh `MatchSession` for `mode`.
     fn create_session(&self, mode: GameMode) -> MatchSession;
-
-    /// Builds a reusable pair of autonomous agent players `[First, Second]` for background search.
-    fn create_agents(&self) -> [Box<dyn Player>; 2];
 }
 
 /// Runtime UI configuration options independent of any specific board game.
@@ -76,7 +71,7 @@ impl<F: SessionFactory> TuiApp<F> {
     /// Constructs a new interactive TUI coordinator for the configured mode.
     pub fn new(factory: F, config: TuiConfig, width: u16, height: u16) -> Self {
         let session = factory.create_session(config.mode);
-        let worker = AgentWorker::spawn(factory.create_agents());
+        let worker = AgentWorker::new();
         let flipped = config.flipped
             || matches!(
                 config.mode,
@@ -106,7 +101,7 @@ impl<F: SessionFactory> TuiApp<F> {
             modal: ActiveModal::None,
             dirty: true,
         };
-        app.set_note("hjkl move | Space select/confirm | u unselect | m mode | ? help | q quit");
+        app.set_note("hjkl:move Space:act u:unselect m:mode ? q");
         app
     }
 
@@ -224,8 +219,8 @@ impl<F: SessionFactory> TuiApp<F> {
         let view = RenderView {
             game: self.session.game(),
             mode: self.session.mode(),
-            first_name: self.session.player_for(Side::First).name(),
-            second_name: self.session.player_for(Side::Second).name(),
+            first_name: self.session.player_name(Side::First),
+            second_name: self.session.player_name(Side::Second),
             cursor: self.cursor,
             selected: self.selected,
             legal_targets: &self.legal_targets,
@@ -244,6 +239,7 @@ impl<F: SessionFactory> TuiApp<F> {
     /// Advances asynchronous agent polling and scheduling without blocking.
     pub fn tick_agent(&mut self) {
         if let Some(reply) = self.worker.poll_reply() {
+            self.session.checkin_player(reply.side, reply.player);
             if reply.side == self.session.game().side_to_move() {
                 if let Some(decision) = reply.decision {
                     if let Ok(rec) = self.session.apply_action(decision.action) {
@@ -290,13 +286,16 @@ impl<F: SessionFactory> TuiApp<F> {
 
         self.ava_step_pending = false;
         let side = self.session.game().side_to_move();
+        let Some(player) = self.session.checkout_player(side) else {
+            return;
+        };
         let snapshot = self.session.game().clone_game();
-        self.worker.start_think(side, snapshot);
+        self.worker.start_think(side, player, snapshot);
         self.dirty = true;
     }
 
     pub(crate) fn reset_match(&mut self, mode: GameMode, auto_flip: bool) {
-        self.worker.reset();
+        self.worker.cancel_active();
         self.session = self.factory.create_session(mode);
         self.selected = None;
         self.legal_targets.clear();

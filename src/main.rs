@@ -105,23 +105,6 @@ impl SessionFactory for ChessSessionFactory {
         };
         MatchSession::new(Box::new(game), first, second, mode)
     }
-
-    fn create_agents(&self) -> [Box<dyn Player>; 2] {
-        [
-            Box::new(ChessAgent::new(
-                "Agent-W",
-                Side::First,
-                self.limits,
-                self.tt_mib,
-            )),
-            Box::new(ChessAgent::new(
-                "Agent-B",
-                Side::Second,
-                self.limits,
-                self.tt_mib,
-            )),
-        ]
-    }
 }
 
 fn main() {
@@ -366,7 +349,7 @@ OPTIONS:
   --side <white|black>   Human side in AvH mode (default: white)
   --depth <1..64>        Agent max search depth (default: 8)
   --time-ms <10..30000>  Agent max search time in ms (default: 450)
-  --tt-mb <1..64>        Fixed transposition table size in MiB (default: 8)
+  --tt-mb <1..64>        Fixed transposition table size in MiB (default: {})
   --ava-delay-ms <ms>    Delay between AvA agent moves in ms (default: 350)
   --fen <FEN>            Start from a custom validated FEN position
   --ascii | --unicode    Select ASCII fallback or Unicode pieces (default: unicode)
@@ -385,6 +368,7 @@ CONTROLS:
   m                      Open mode switcher (HvH / AvH / AvA)
   p / n / [ / ]          AvA pause-resume / single-step / slower / faster
   f / r / ? / q          Flip board / restart / help / quit",
-        env!("CARGO_PKG_VERSION")
+        env!("CARGO_PKG_VERSION"),
+        DEFAULT_TT_MIB
     );
 }

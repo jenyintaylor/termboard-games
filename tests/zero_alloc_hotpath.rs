@@ -8,9 +8,9 @@ use termchess::chess::{
     START_FEN,
 };
 use termchess::core::{
-    ActionList, Board, GameMode, GameStatus, HumanPlayer, MatchSession, Player, SearchLimits, Side,
+    ActionList, Board, GameMode, GameStatus, HumanPlayer, MatchSession, SearchLimits, Side,
 };
-use termchess::engine::{ChessAgent, SearchEngine};
+use termchess::engine::SearchEngine;
 use termchess::tui::{KeyEvent, SessionFactory, TuiApp, TuiConfig};
 
 struct CountingAlloc;
@@ -46,18 +46,6 @@ impl SessionFactory for TestFactory {
             Box::new(HumanPlayer::new("Black", Side::Second)),
             mode,
         )
-    }
-
-    fn create_agents(&self) -> [Box<dyn Player>; 2] {
-        let lim = SearchLimits {
-            max_depth: 2,
-            max_time_ms: 50,
-            max_nodes: 500,
-        };
-        [
-            Box::new(ChessAgent::new("A1", Side::First, lim, 1)),
-            Box::new(ChessAgent::new("A2", Side::Second, lim, 1)),
-        ]
     }
 }
 
