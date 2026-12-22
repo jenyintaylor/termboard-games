@@ -1,4 +1,5 @@
-//! Library root for `termchess`, exposing reusable board-game core and Chess modules.
+//! Library root for `termchess`, exposing core, Chess, and AI engine modules.
 
 pub mod chess;
 pub mod core;
+pub mod engine;
