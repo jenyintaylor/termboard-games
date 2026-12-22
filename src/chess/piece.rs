@@ -1,6 +1,8 @@
 //! Chess piece types, display symbols, FEN encoding, and promotion metadata.
 
-use crate::core::{Piece, PromotionChoice, Side};
+use crate::core::{Piece, PromotionChoice, Side, SpriteMask};
+
+use super::sprites::chess_sprite;
 
 /// Canonical chess piece kind encoded as a compact `u8`.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
@@ -255,6 +257,11 @@ impl Piece for ChessPiece {
     #[inline]
     fn symbol_ascii(&self) -> char {
         self.to_fen_char()
+    }
+
+    #[inline]
+    fn sprite(&self) -> Option<SpriteMask> {
+        Some(chess_sprite(self.side, self.kind))
     }
 
     #[inline]

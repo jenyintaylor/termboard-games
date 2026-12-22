@@ -230,6 +230,7 @@ fn renderer_handles_large_medium_tiny_and_too_small_viewports_cleanly() {
         }
     }
 
+    let xxl = compute_layout_for(160, 50, 8, 8, false).expect("160x50 fits");
     let xl = compute_layout_for(130, 42, 8, 8, false).expect("130x42 fits");
     let lg = compute_layout_for(100, 32, 8, 8, false).expect("100x32 fits");
     let md = compute_layout_for(80, 24, 8, 8, false).expect("80x24 fits");
@@ -237,13 +238,14 @@ fn renderer_handles_large_medium_tiny_and_too_small_viewports_cleanly() {
     let xs = compute_layout_for(24, 12, 8, 8, false).expect("24x12 fits");
     assert!(compute_layout_for(23, 12, 8, 8, false).is_none());
     assert!(compute_layout_for(24, 11, 8, 8, false).is_none());
-    assert!(xl.grid_lines && xl.cell_w == 7 && xl.cell_h == 3);
-    assert!(!lg.grid_lines && lg.framed && lg.cell_w == 7 && lg.cell_h == 3);
+    assert!(xxl.framed && xxl.cell_w == 12 && xxl.cell_h == 5);
+    assert!(xl.framed && xl.cell_w == 10 && xl.cell_h == 4);
+    assert!(!lg.grid_lines && lg.framed && lg.cell_w == 8 && lg.cell_h == 3);
     assert!(md.grid_lines && md.cell_w == 5 && md.cell_h == 1);
     assert!(!sm.grid_lines && sm.framed && sm.cell_w == 4 && sm.cell_h == 1);
     assert!(!xs.framed && xs.cell_w == 2 && xs.cell_h == 1);
-    assert!(xl.board_w >= lg.board_w && lg.board_w >= md.board_w);
-    assert!(md.board_w >= sm.board_w && sm.board_w >= xs.board_w);
+    assert!(xxl.board_w > xl.board_w && xl.board_w > lg.board_w && lg.board_w > md.board_w);
+    assert!(md.board_w > sm.board_w && sm.board_w > xs.board_w);
 }
 
 #[test]

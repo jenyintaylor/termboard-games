@@ -6,6 +6,7 @@ pub mod fen;
 pub mod game;
 pub mod movegen;
 pub mod piece;
+pub mod sprites;
 pub mod zobrist;
 
 pub use board::{

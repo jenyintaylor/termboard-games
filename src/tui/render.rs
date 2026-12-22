@@ -162,6 +162,8 @@ pub fn render_ui(buf: &mut ScreenBuffer, view: &RenderView<'_>) {
     }
 }
 
+const MAX_CELL_H: u16 = 12;
+
 fn min_viewport_for(rows: u16, cols: u16) -> (u16, u16) {
     let min_w = (3 + cols.saturating_mul(2) + 2).max(24);
     let min_h = (1 + rows + 1 + 2).max(12);
@@ -193,14 +195,27 @@ fn compute_layout(w: u16, h: u16, rows: u16, cols: u16, is_intersections: bool) 
         return None;
     }
 
-    let candidates = [
-        (7u16, 3u16, true, true),
-        (6, 3, true, true),
-        (5, 3, true, true),
-        (7, 3, true, false),
-        (6, 3, true, false),
-        (5, 3, true, false),
-        (5, 1, true, true),
+    let max_ch = (avail_h.saturating_sub(3) / rows).min(MAX_CELL_H);
+    for ch in (3..=max_ch).rev() {
+        let sprite_w = ch.saturating_mul(2);
+        let gutter_w = sprite_w + 2;
+        for &(cw, grid_lines) in &[
+            (gutter_w, true),
+            (gutter_w, false),
+            (sprite_w, true),
+            (sprite_w, false),
+        ] {
+            let (bw, bh) = cell_board_dims(rows, cols, cw, ch, true, grid_lines);
+            if bw <= avail_w && bh <= avail_h {
+                return Some(make_layout(
+                    w, header_h, avail_h, bw, bh, cw, ch, true, grid_lines,
+                ));
+            }
+        }
+    }
+
+    let compact_candidates = [
+        (5u16, 1u16, true, true),
         (4, 1, true, true),
         (3, 1, true, true),
         (5, 1, true, false),
@@ -209,7 +224,7 @@ fn compute_layout(w: u16, h: u16, rows: u16, cols: u16, is_intersections: bool) 
         (2, 1, false, false),
     ];
 
-    for &(cw, ch, framed, grid_lines) in &candidates {
+    for &(cw, ch, framed, grid_lines) in &compact_candidates {
         let (bw, bh) = cell_board_dims(rows, cols, cw, ch, framed, grid_lines);
         if bw <= avail_w && bh <= avail_h {
             return Some(make_layout(

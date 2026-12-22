@@ -4,7 +4,7 @@
 
 `termchess` is a pure standard-library Rust terminal board-game framework and Chess implementation designed around four first-class object-oriented domain abstractions:
 
-1. **`Piece`** (`src/core/piece.rs`) — polymorphic piece contract (`side`, `kind_id`, Nerd Font v3 / Unicode / ASCII glyphs, display name, `is_promoted`) plus a stack-allocated `Copy` descriptor `PieceView` so generic renderers and inspectors query any game's pieces with zero heap allocation.
+1. **`Piece`** (`src/core/piece.rs`) — polymorphic piece contract (`side`, `kind_id`, Nerd Font v3 / Unicode / ASCII glyphs, optional `SpriteMask` embedded from `assets/`, display name, `is_promoted`) plus a stack-allocated `Copy` descriptor `PieceView` so generic renderers and inspectors query any game's pieces with zero heap allocation.
 2. **`Board`** (`src/core/board.rs`) — polymorphic spatial grid contract (`BoardGeometry`, `in_bounds`, `piece_at_view`, `reserve_slots`, `zobrist_hash`) backed by a reusable stack-allocated `GridBoard<P, MAX_CELLS>` container.
 3. **`Game`** (`src/core/game.rs`) — polymorphic rules and match-state contract (`title`, `board`, `side_to_move`, `side_label`, `status`, `legal_actions_into`, `legal_targets_from`, `promotion_choices`, `apply_action`, `undo_last`, `export_state`, `clone_game`).
 4. **`Player`** (`src/core/player.rs`) — polymorphic actor contract (`HumanPlayer`, `ChessAgent`) orchestrated by `MatchSession` across three first-class modes:

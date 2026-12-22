@@ -5,6 +5,7 @@ pub mod boards;
 pub mod controller;
 pub mod input;
 pub mod render;
+pub mod sprites;
 pub mod surface;
 pub mod terminal;
 pub mod widgets;

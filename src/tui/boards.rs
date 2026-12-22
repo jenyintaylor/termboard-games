@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use crate::core::{Action, Coord, InlineText, PieceView, Side};
 
 use super::render::{GlyphMode, Layout, RenderView};
+use super::sprites::render_sprite;
 use super::surface::{Color, ScreenBuffer, Style};
 use super::widgets::{ACCENT_FG, ALERT_FG, CURSOR_FG, GOOD_FG};
 
@@ -137,16 +138,27 @@ fn render_square(
     }
 
     if let Some(pv) = piece {
-        let glyph = display_glyph(pv, view.glyphs);
-        let mut pstyle = piece_style(pv, view.glyphs, is_check, is_selected);
-        if cw < 3 {
-            if is_cursor {
-                pstyle = pstyle.with_fg(CURSOR_FG).bold().reverse();
-            } else if is_selected {
-                pstyle = pstyle.with_fg(GOOD_FG).bold().reverse();
+        let use_sprite =
+            view.glyphs == GlyphMode::Nerd && ch >= 3 && cw >= 5 && pv.sprite.is_some();
+        if use_sprite {
+            if let Some(mask) = pv.sprite {
+                let draw_w = (ch.saturating_mul(2)).min(cw);
+                let draw_x = sq_x + (cw - draw_w) / 2;
+                let pstyle = piece_style(pv, view.glyphs, is_check, is_selected, true);
+                render_sprite(buf, mask, draw_x, sq_y, draw_w, ch, pstyle);
             }
+        } else {
+            let glyph = display_glyph(pv, view.glyphs);
+            let mut pstyle = piece_style(pv, view.glyphs, is_check, is_selected, false);
+            if cw < 3 {
+                if is_cursor {
+                    pstyle = pstyle.with_fg(CURSOR_FG).bold().reverse();
+                } else if is_selected {
+                    pstyle = pstyle.with_fg(GOOD_FG).bold().reverse();
+                }
+            }
+            buf.put(sq_x + center_dx, sq_y + center_dy, glyph, pstyle);
         }
-        buf.put(sq_x + center_dx, sq_y + center_dy, glyph, pstyle);
     } else if is_target {
         let marker = if ascii { '*' } else { '●' };
         let mut tstyle = Style::plain().with_fg(GOOD_FG).bold();
@@ -226,7 +238,7 @@ pub fn render_intersection_board(buf: &mut ScreenBuffer, layout: &Layout, view: 
             let (glyph, mut st) = if let Some(pv) = piece {
                 (
                     display_glyph(pv, view.glyphs),
-                    piece_style(pv, view.glyphs, is_check, is_selected),
+                    piece_style(pv, view.glyphs, is_check, is_selected, false),
                 )
             } else {
                 (cross, line_style)
@@ -423,12 +435,19 @@ fn draw_corners(buf: &mut ScreenBuffer, x: u16, y: u16, w: u16, h: u16, ch: char
     buf.put(x + w - 1, y + h - 1, ch, style);
 }
 
-fn piece_style(pv: PieceView, glyphs: GlyphMode, is_check: bool, is_selected: bool) -> Style {
+fn piece_style(
+    pv: PieceView,
+    glyphs: GlyphMode,
+    is_check: bool,
+    is_selected: bool,
+    is_sprite: bool,
+) -> Style {
     if is_check {
         return Style::plain().with_fg(ALERT_FG).bold();
     }
     if is_selected {
-        return Style::plain().with_fg(GOOD_FG).bold().reverse();
+        let st = Style::plain().with_fg(GOOD_FG).bold();
+        return if is_sprite { st } else { st.reverse() };
     }
     match (glyphs, pv.side) {
         (_, Side::First) => Style::plain().bold(),

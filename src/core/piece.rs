@@ -36,6 +36,19 @@ impl Side {
     }
 }
 
+/// Normalized grayscale sprite coverage mask (`samples` values `0..=10`).
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+pub struct SpriteMask {
+    /// Mask width in source pixels.
+    pub width: u8,
+    /// Mask height in source pixels.
+    pub height: u8,
+    /// Row-major coverage levels in `0..=10` (`0` = empty, `10` = solid).
+    pub samples: &'static [u8],
+    /// Fill threshold in `0..=100` used when sampling sub-cell quadrants.
+    pub threshold: u8,
+}
+
 /// Stack-allocated polymorphic descriptor of any game piece for UI and inspection.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
 pub struct PieceView {
@@ -49,6 +62,8 @@ pub struct PieceView {
     pub unicode: &'static str,
     /// Fallback ASCII display glyph.
     pub ascii: char,
+    /// Optional high-resolution sprite mask sampled into multi-cell quadrant sprites.
+    pub sprite: Option<SpriteMask>,
     /// Human-readable piece name.
     pub name: &'static str,
     /// Whether the piece is in a promoted state.
@@ -75,6 +90,12 @@ pub trait Piece: Copy + Eq + Send + Sync + 'static {
     /// Returns the ASCII fallback glyph for minimal terminals.
     fn symbol_ascii(&self) -> char;
 
+    /// Returns an optional scalable sprite mask asset for larger terminal squares.
+    #[inline]
+    fn sprite(&self) -> Option<SpriteMask> {
+        None
+    }
+
     /// Returns the display name of this piece.
     fn name(&self) -> &'static str;
 
@@ -93,6 +114,7 @@ pub trait Piece: Copy + Eq + Send + Sync + 'static {
             nerd: self.symbol_nerd(),
             unicode: self.symbol_unicode(),
             ascii: self.symbol_ascii(),
+            sprite: self.sprite(),
             name: self.name(),
             promoted: self.is_promoted(),
         }

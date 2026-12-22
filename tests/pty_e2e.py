@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real-PTY end-to-end verification of Vim controls, modes, promotions, resize, and teardown."""
 
+import codecs
 import fcntl
 import os
 import pty
@@ -97,6 +98,7 @@ class PtySession:
         self.set_size(cols, rows)
         self.screen = VtScreen(cols, rows)
         self.raw_log = bytearray()
+        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self.proc = subprocess.Popen(
             [BIN, *args],
             stdin=self.slave,
@@ -137,7 +139,7 @@ class PtySession:
             if not data:
                 break
             self.raw_log.extend(data)
-            self.screen.feed(data.decode("utf-8", errors="replace"))
+            self.screen.feed(self.decoder.decode(data, final=False))
 
     def wait_for(self, needle: str, timeout: float = 3.0) -> str:
         """Wait until `needle` appears on the rendered virtual terminal screen."""
@@ -278,7 +280,10 @@ def test_ava_autonomous_pause_step_and_cancel() -> None:
 
 def test_live_resize_and_small_viewport() -> None:
     """Verify SIGWINCH live resizing across xl, large, medium, small, minimum, and too-small."""
-    sess = PtySession(["--mode", "hvh"], 130, 42)
+    sess = PtySession(["--mode", "hvh"], 160, 50)
+    sess.wait_for("termchess | Chess | HvH")
+
+    sess.resize(130, 42)
     sess.wait_for("termchess | Chess | HvH")
 
     sess.resize(100, 32)

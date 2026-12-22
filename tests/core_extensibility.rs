@@ -102,6 +102,7 @@ fn grid_board_supports_shogi_9x9_and_promoted_pieces() {
     assert!(view.promoted);
     assert_eq!(view.unicode, "と");
     assert_eq!(view.nerd, "と");
+    assert!(view.sprite.is_none());
     assert_eq!(dyn_board.geometry().rows, 9);
     assert_eq!(dyn_board.geometry().cols, 9);
 }

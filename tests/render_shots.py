@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Render real ANSI terminal frames of termchess into crisp PNG screenshots for visual audit."""
 
+import codecs
 import fcntl
 import os
 from pathlib import Path
@@ -224,6 +225,7 @@ def capture_pty_interaction(args: list[str], keys: bytes, cols: int, rows: int, 
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     proc = subprocess.Popen([BIN, *args], stdin=slave, stdout=slave, stderr=slave, close_fds=True)
     vt = ColorVt(cols, rows)
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
     def drain(dur: float) -> None:
         end = time.monotonic() + dur
@@ -237,7 +239,7 @@ def capture_pty_interaction(args: list[str], keys: bytes, cols: int, rows: int, 
                 break
             if not chunk:
                 break
-            vt.feed(chunk.decode("utf-8", errors="replace"))
+            vt.feed(decoder.decode(chunk, final=False))
 
     drain(0.25)
     os.write(master, keys)
@@ -251,6 +253,7 @@ def capture_pty_interaction(args: list[str], keys: bytes, cols: int, rows: int, 
 
 def main() -> int:
     """Generate visual verification screenshots across modes and resized viewports."""
+    capture_once(["--mode", "hvh"], 160, 50, OUT_DIR / "00_hvh_xxl_160x50.png")
     capture_once(["--mode", "hvh"], 130, 42, OUT_DIR / "01_hvh_xl_130x42.png")
     capture_once(["--mode", "hvh"], 100, 32, OUT_DIR / "02_hvh_start_100x32.png")
     capture_pty_interaction(
