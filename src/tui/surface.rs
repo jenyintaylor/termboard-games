@@ -1,5 +1,11 @@
 //! Zero-steady-state-allocation double-buffered screen surface and minimal-diff ANSI emitter.
 
+/// Maximum permitted terminal surface width in columns (bounds buffer memory).
+pub const MAX_SURFACE_COLS: u16 = 512;
+/// Maximum permitted terminal surface height in rows (bounds buffer memory).
+pub const MAX_SURFACE_ROWS: u16 = 256;
+const BYTES_PER_CELL_CAP: usize = 40;
+
 /// Terminal foreground or background color specification.
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
 pub enum Color {
@@ -94,13 +100,15 @@ pub struct ScreenBuffer {
 }
 
 impl ScreenBuffer {
-    /// Allocates persistent front/back cell grids and output scratch buffer for `(width, height)`.
+    /// Allocates persistent front/back grids and output buffer clamped to bounded dimensions.
     pub fn new(width: u16, height: u16) -> Self {
-        let cap = (width as usize).saturating_mul(height as usize);
-        let out_cap = (cap * 20).max(8192);
+        let w = width.clamp(1, MAX_SURFACE_COLS);
+        let h = height.clamp(1, MAX_SURFACE_ROWS);
+        let cap = (w as usize).saturating_mul(h as usize);
+        let out_cap = cap.saturating_mul(BYTES_PER_CELL_CAP).max(8192);
         Self {
-            width,
-            height,
+            width: w,
+            height: h,
             front: vec![Cell::default(); cap],
             back: vec![Cell::default(); cap],
             out: Vec::with_capacity(out_cap),
@@ -120,21 +128,24 @@ impl ScreenBuffer {
         self.height
     }
 
-    /// Resizes buffers only when dimensions actually change and marks the next frame full.
+    /// Resizes buffers only when clamped dimensions change and pre-reserves worst-case output.
     pub fn resize(&mut self, width: u16, height: u16) {
-        if self.width == width && self.height == height {
+        let w = width.clamp(1, MAX_SURFACE_COLS);
+        let h = height.clamp(1, MAX_SURFACE_ROWS);
+        if self.width == w && self.height == h {
             return;
         }
-        self.width = width;
-        self.height = height;
-        let len = (width as usize).saturating_mul(height as usize);
+        self.width = w;
+        self.height = h;
+        let len = (w as usize).saturating_mul(h as usize);
         self.front.resize(len, Cell::default());
         self.back.resize(len, Cell::default());
         self.front.fill(Cell::default());
         self.back.fill(Cell::default());
-        let needed_out = (len * 20).max(8192);
+        self.out.clear();
+        let needed_out = len.saturating_mul(BYTES_PER_CELL_CAP).max(8192);
         if self.out.capacity() < needed_out {
-            self.out.reserve(needed_out - self.out.capacity());
+            self.out.reserve(needed_out);
         }
         self.force_full = true;
     }

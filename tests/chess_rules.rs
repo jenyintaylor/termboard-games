@@ -5,7 +5,7 @@ use termchess::chess::{
     ChessPieceKind, START_FEN,
 };
 use termchess::core::{
-    Action, ActionList, DrawReason, EndReason, Game, GameError, GameStatus, Side,
+    Action, ActionList, DrawReason, EndReason, Game, GameError, GameStatus, Side, MAX_GAME_ACTIONS,
 };
 
 #[test]
@@ -66,7 +66,7 @@ fn perft_position_5_tricky_exact_d1_to_d4() {
 fn en_passant_horizontal_discovered_check_is_rejected() {
     let fen = "8/8/8/K2pP2r/8/8/8/7k w - d6 0 1";
     let game = ChessGame::from_fen(fen).expect("valid EP pin FEN");
-    let mut moves = ActionList::<256>::new();
+    let mut moves = ActionList::<MAX_GAME_ACTIONS>::new();
     game.legal_actions_into(&mut moves);
     let ep_move = parse_uci("e5d6").expect("valid uci");
     assert!(!moves.contains(ep_move));
@@ -76,7 +76,7 @@ fn en_passant_horizontal_discovered_check_is_rejected() {
 fn castling_blocked_through_check_and_rights_cleared_on_rook_capture() {
     let fen_check_transit = "4k3/8/8/8/8/5r2/8/R3K2R w KQ - 0 1";
     let game = ChessGame::from_fen(fen_check_transit).expect("valid FEN");
-    let mut moves = ActionList::<256>::new();
+    let mut moves = ActionList::<MAX_GAME_ACTIONS>::new();
     game.legal_actions_into(&mut moves);
     assert!(!moves.contains(parse_uci("e1g1").expect("uci")));
     assert!(moves.contains(parse_uci("e1c1").expect("uci")));
@@ -86,7 +86,7 @@ fn castling_blocked_through_check_and_rights_cleared_on_rook_capture() {
     cap_game
         .apply_action(parse_uci("b2h8").expect("uci"))
         .expect("capture rook on h8");
-    let mut black_moves = ActionList::<256>::new();
+    let mut black_moves = ActionList::<MAX_GAME_ACTIONS>::new();
     cap_game.legal_actions_into(&mut black_moves);
     assert!(!black_moves.contains(parse_uci("e8g8").expect("uci")));
     assert!(black_moves.contains(parse_uci("e8c8").expect("uci")));

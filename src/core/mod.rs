@@ -7,7 +7,7 @@ pub mod game;
 pub mod piece;
 pub mod player;
 
-pub use action::{Action, ActionList, InlineText, MoveRecord, PromotionChoice};
+pub use action::{Action, ActionList, InlineText, MoveRecord, PromotionChoice, MAX_GAME_ACTIONS};
 pub use board::{Board, GridBoard, ReserveSlot};
 pub use coord::{BoardGeometry, Coord, TopologyKind};
 pub use game::{DrawReason, EndReason, Game, GameError, GameStatus};

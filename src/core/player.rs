@@ -1,5 +1,6 @@
 //! Polymorphic player contract, match modes, search limits, and `MatchSession`.
 
+use std::fmt::Write as _;
 use std::sync::atomic::AtomicBool;
 
 use super::action::{Action, InlineText, MoveRecord};
@@ -30,19 +31,39 @@ pub enum GameMode {
 }
 
 impl GameMode {
-    /// Returns a compact display label for the match mode.
+    /// Returns a compact game-agnostic display label for the match mode.
     #[inline]
     pub const fn label(self) -> &'static str {
         match self {
             Self::HvH => "HvH",
             Self::AvH {
                 human_side: Side::First,
-            } => "AvH (You: White)",
+            } => "AvH (You: Side 1)",
             Self::AvH {
                 human_side: Side::Second,
-            } => "AvH (You: Black)",
+            } => "AvH (You: Side 2)",
             Self::AvA => "AvA",
         }
+    }
+
+    /// Formats a mode label using the active game's side names without heap allocation.
+    pub fn label_for(self, first_label: &str, second_label: &str) -> InlineText<32> {
+        let mut out = InlineText::<32>::new();
+        match self {
+            Self::HvH => out.push_str("HvH"),
+            Self::AvH {
+                human_side: Side::First,
+            } => {
+                let _ = write!(out, "AvH (You: {})", first_label);
+            }
+            Self::AvH {
+                human_side: Side::Second,
+            } => {
+                let _ = write!(out, "AvH (You: {})", second_label);
+            }
+            Self::AvA => out.push_str("AvA"),
+        }
+        out
     }
 
     /// Returns the player kind assigned to `side` under this mode.
@@ -250,25 +271,23 @@ impl MatchSession {
         self.kinds[side.index()]
     }
 
-    /// Returns the player controlling `side`, if currently checked in.
+    /// Returns the player controlling `side`, or `None` while checked out to a worker.
     #[inline]
-    pub fn player_for(&self, side: Side) -> &dyn Player {
-        self.players[side.index()]
-            .as_deref()
-            .expect("player checked in")
+    pub fn player_for(&self, side: Side) -> Option<&dyn Player> {
+        self.players[side.index()].as_deref()
     }
 
-    /// Returns the player whose turn it currently is, if checked in.
+    /// Returns the player whose turn it currently is, or `None` while checked out.
     #[inline]
-    pub fn active_player(&self) -> &dyn Player {
+    pub fn active_player(&self) -> Option<&dyn Player> {
         self.player_for(self.game.side_to_move())
     }
 
-    /// Returns a mutable reference to the active player, if checked in.
+    /// Returns a mutable reference to the active player, or `None` while checked out.
     #[inline]
-    pub fn active_player_mut(&mut self) -> &mut dyn Player {
+    pub fn active_player_mut(&mut self) -> Option<&mut (dyn Player + 'static)> {
         let idx = self.game.side_to_move().index();
-        self.players[idx].as_deref_mut().expect("player checked in")
+        self.players[idx].as_deref_mut()
     }
 
     /// Checks out `side`'s player object for isolated background thread execution.

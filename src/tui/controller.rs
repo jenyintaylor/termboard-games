@@ -15,6 +15,9 @@ impl<F: SessionFactory> TuiApp<F> {
         if key == KeyEvent::CtrlC {
             return false;
         }
+        if self.viewport_too_small && key == KeyEvent::Quit {
+            return false;
+        }
 
         self.dirty = true;
         match self.modal {
@@ -53,9 +56,11 @@ impl<F: SessionFactory> TuiApp<F> {
             KeyEvent::SelectConfirm => self.handle_space(),
             KeyEvent::Unselect | KeyEvent::Escape => self.clear_selection(),
             KeyEvent::ModeMenu => {
+                self.worker.cancel_turn();
                 self.modal = ActiveModal::ModeSelect;
             }
             KeyEvent::ToggleHelp => {
+                self.worker.cancel_turn();
                 self.modal = ActiveModal::Help;
             }
             KeyEvent::FlipBoard => {
@@ -89,6 +94,8 @@ impl<F: SessionFactory> TuiApp<F> {
         if self.session.mode() == GameMode::AvA {
             self.ava_paused = !self.ava_paused;
             if self.ava_paused {
+                self.ava_step_pending = false;
+                self.worker.cancel_turn();
                 self.set_note("AvA paused — press p to resume or n to step");
             } else {
                 self.next_agent_at = Instant::now();
@@ -212,7 +219,12 @@ impl<F: SessionFactory> TuiApp<F> {
         let promos = self.session.game().promotion_choices(from, to);
         if !promos.is_empty() {
             self.modal = ActiveModal::Promotion { from, to };
-            self.set_note("Choose promotion: 1/q Queen, 2/r Rook, 3/b Bishop, 4/n Knight");
+            let mut note = InlineText::<96>::new();
+            note.push_str("Promote:");
+            for (idx, choice) in promos.iter().enumerate() {
+                let _ = write!(note, " {}/{} {}", idx + 1, choice.key, choice.label);
+            }
+            self.status_note = note;
             return;
         }
 
@@ -280,8 +292,12 @@ impl<F: SessionFactory> TuiApp<F> {
         if let Some(mode) = chosen {
             self.modal = ActiveModal::None;
             self.reset_match(mode, true);
+            let mode_lbl = mode.label_for(
+                self.session.game().side_label(Side::First),
+                self.session.game().side_label(Side::Second),
+            );
             let mut note = InlineText::<96>::new();
-            let _ = write!(note, "Switched to {}", mode.label());
+            let _ = write!(note, "Switched to {}", mode_lbl.as_str());
             self.status_note = note;
         }
     }
@@ -313,8 +329,15 @@ fn pick_promotion(choices: &[PromotionChoice], key: KeyEvent) -> Option<Promotio
     let ch = match key {
         KeyEvent::Quit => Some('q'),
         KeyEvent::Restart => Some('r'),
-        KeyEvent::Char(c) => Some(c),
+        KeyEvent::Left => Some('h'),
+        KeyEvent::Down => Some('j'),
+        KeyEvent::Up => Some('k'),
+        KeyEvent::Right => Some('l'),
+        KeyEvent::ModeMenu => Some('m'),
+        KeyEvent::TogglePause => Some('p'),
         KeyEvent::StepAgent => Some('n'),
+        KeyEvent::FlipBoard => Some('f'),
+        KeyEvent::Char(c) => Some(c),
         _ => None,
     }?;
     choices.iter().copied().find(|c| c.key == ch)

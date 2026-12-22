@@ -154,7 +154,11 @@ pub fn render_hud(buf: &mut ScreenBuffer, layout: &Layout, h: u16, view: &Render
             line.clear();
             let _ = write!(line, "{} hand:", game.side_label(side));
             for slot in slots {
-                let _ = write!(line, " {}x{}", slot.piece.ascii, slot.count);
+                if view.ascii {
+                    let _ = write!(line, " {}x{}", slot.piece.ascii, slot.count);
+                } else {
+                    let _ = write!(line, " {}x{}", slot.piece.unicode, slot.count);
+                }
             }
             buf.write_str(inner_x, y, inner_w, line.as_str(), Style::plain().dim());
             y += 1;
@@ -266,7 +270,7 @@ pub fn render_promotion_modal(
         .with_fg(Color::Indexed(255));
     let border = bg.with_fg(WARN_FG);
     buf.fill_rect(x, y, mw, mh, ' ', bg);
-    buf.draw_box(x, y, mw, mh, "PROMOTE PAWN", border, border.bold(), ascii);
+    buf.draw_box(x, y, mw, mh, "PROMOTE PIECE", border, border.bold(), ascii);
 
     let mut line = InlineText::<48>::new();
     for (idx, choice) in choices.iter().enumerate() {
@@ -304,7 +308,15 @@ pub fn render_promotion_modal(
 }
 
 /// Renders the three-mode selector overlay (`HvH`, `AvH`, `AvA`).
-pub fn render_mode_modal(buf: &mut ScreenBuffer, w: u16, h: u16, current: GameMode, ascii: bool) {
+pub fn render_mode_modal(
+    buf: &mut ScreenBuffer,
+    w: u16,
+    h: u16,
+    current: GameMode,
+    first_label: &str,
+    second_label: &str,
+    ascii: bool,
+) {
     let mw = 46u16.min(w.saturating_sub(2));
     let mh = 9u16.min(h.saturating_sub(2));
     let x = w.saturating_sub(mw) / 2;
@@ -316,19 +328,24 @@ pub fn render_mode_modal(buf: &mut ScreenBuffer, w: u16, h: u16, current: GameMo
     buf.fill_rect(x, y, mw, mh, ' ', bg);
     buf.draw_box(x, y, mw, mh, "SELECT MODE", border, border.bold(), ascii);
 
+    let mut lbl2 = InlineText::<44>::new();
+    let _ = write!(lbl2, "[2] AvH  - Human ({}) vs Agent", first_label);
+    let mut lbl3 = InlineText::<44>::new();
+    let _ = write!(lbl3, "[3] AvH  - Agent vs Human ({})", second_label);
+
     let entries = [
         (GameMode::HvH, "[1] HvH  - Human vs Human"),
         (
             GameMode::AvH {
                 human_side: Side::First,
             },
-            "[2] AvH  - Human (White) vs Agent",
+            lbl2.as_str(),
         ),
         (
             GameMode::AvH {
                 human_side: Side::Second,
             },
-            "[3] AvH  - Agent vs Human (Black)",
+            lbl3.as_str(),
         ),
         (GameMode::AvA, "[4] AvA  - Agent vs Agent"),
     ];

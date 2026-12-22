@@ -1,4 +1,4 @@
-//! Non-blocking single-thread agent worker with atomic cancellation and deterministic teardown.
+//! Bounded single-flight background agent worker with dual-generation safe cancellation.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -9,7 +9,8 @@ use crate::core::{AgentDecision, Game, Player, Side};
 
 enum WorkerCommand {
     Think {
-        generation: u64,
+        session_gen: u64,
+        turn_gen: u64,
         side: Side,
         player: Box<dyn Player>,
         game: Box<dyn Game>,
@@ -18,26 +19,44 @@ enum WorkerCommand {
     Shutdown,
 }
 
-/// Completed decision and returned `Player` delivered asynchronously by the worker thread.
-pub struct WorkerReply {
-    /// Request generation identifier used to discard stale pre-reset responses.
-    pub generation: u64,
-    /// Side for which this move was computed.
-    pub side: Side,
-    /// Returned player object to check back into `MatchSession`.
-    pub player: Box<dyn Player>,
-    /// Chosen legal decision, or `None` if no legal action exists.
-    pub decision: Option<AgentDecision>,
+struct RawReply {
+    session_gen: u64,
+    turn_gen: u64,
+    side: Side,
+    player: Box<dyn Player>,
+    decision: Option<AgentDecision>,
 }
 
-/// Lazy single-thread executor keeping AI search off the interactive render hot path.
+/// Completed outcome delivered by `AgentWorker::poll_reply`.
+pub enum WorkerOutcome {
+    /// Active turn completed with a decision and returned `Player`.
+    Completed {
+        /// Side for which the decision was computed.
+        side: Side,
+        /// Returned `Player` object to check back into `MatchSession`.
+        player: Box<dyn Player>,
+        /// Computed legal action and search stats, or `None`.
+        decision: Option<AgentDecision>,
+    },
+    /// Same-session canceled search finished; check `player` back in and discard decision.
+    ReturnedPlayer {
+        /// Side owning the returned `Player`.
+        side: Side,
+        /// Returned `Player` object.
+        player: Box<dyn Player>,
+    },
+}
+
+/// Lazy single-flight background worker guaranteeing at most one queued search at any instant.
 pub struct AgentWorker {
     tx: Option<Sender<WorkerCommand>>,
-    rx: Option<Receiver<WorkerReply>>,
+    rx: Option<Receiver<RawReply>>,
     active_cancel: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
-    generation: u64,
-    thinking: bool,
+    session_gen: u64,
+    turn_gen: u64,
+    in_flight: bool,
+    active_thinking: bool,
 }
 
 impl AgentWorker {
@@ -48,8 +67,10 @@ impl AgentWorker {
             rx: None,
             active_cancel: Arc::new(AtomicBool::new(false)),
             handle: None,
-            generation: 0,
-            thinking: false,
+            session_gen: 0,
+            turn_gen: 0,
+            in_flight: false,
+            active_thinking: false,
         }
     }
 
@@ -58,7 +79,7 @@ impl AgentWorker {
             return;
         }
         let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCommand>();
-        let (rep_tx, rep_rx) = mpsc::channel::<WorkerReply>();
+        let (rep_tx, rep_rx) = mpsc::channel::<RawReply>();
 
         let handle = thread::Builder::new()
             .name("termchess-agent".to_string())
@@ -66,7 +87,8 @@ impl AgentWorker {
                 while let Ok(cmd) = cmd_rx.recv() {
                     match cmd {
                         WorkerCommand::Think {
-                            generation,
+                            session_gen,
+                            turn_gen,
                             side,
                             mut player,
                             game,
@@ -77,8 +99,9 @@ impl AgentWorker {
                             } else {
                                 player.choose_action(game.as_ref(), &cancel)
                             };
-                            let _ = rep_tx.send(WorkerReply {
-                                generation,
+                            let _ = rep_tx.send(RawReply {
+                                session_gen,
+                                turn_gen,
                                 side,
                                 player,
                                 decision,
@@ -95,51 +118,99 @@ impl AgentWorker {
         self.handle = Some(handle);
     }
 
-    /// Returns true if an agent search for the current generation is currently in flight.
+    /// Returns true if an uncanceled search for the current turn is actively running.
     #[inline]
     pub const fn is_thinking(&self) -> bool {
-        self.thinking
+        self.active_thinking
     }
 
-    /// Cancels any active search permanently and advances the generation barrier.
-    pub fn cancel_active(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
+    /// Returns true if the background thread still owns an in-flight (possibly unwinding) search.
+    #[inline]
+    pub const fn is_busy(&self) -> bool {
+        self.in_flight
+    }
+
+    /// Cancels the current turn's search while preserving the session so the `Player` returns.
+    pub fn cancel_turn(&mut self) {
+        self.turn_gen = self.turn_gen.wrapping_add(1);
         self.active_cancel.store(true, Ordering::SeqCst);
-        self.thinking = false;
-        if let Some(rx) = &self.rx {
-            while rx.try_recv().is_ok() {}
+        self.active_thinking = false;
+    }
+
+    /// Cancels any active search across a full session reset, dropping dead-session players.
+    pub fn cancel_session(&mut self) {
+        self.session_gen = self.session_gen.wrapping_add(1);
+        self.turn_gen = self.turn_gen.wrapping_add(1);
+        self.active_cancel.store(true, Ordering::SeqCst);
+        self.active_thinking = false;
+        let _ = self.poll_reply();
+    }
+
+    /// Submits a single checked-out `player` for asynchronous search; returns it if busy.
+    pub fn start_think(
+        &mut self,
+        side: Side,
+        player: Box<dyn Player>,
+        game: Box<dyn Game>,
+    ) -> Result<(), Box<dyn Player>> {
+        if self.in_flight {
+            return Err(player);
         }
-    }
-
-    /// Submits a checked-out `player` and cloned `game` snapshot for asynchronous search.
-    pub fn start_think(&mut self, side: Side, player: Box<dyn Player>, game: Box<dyn Game>) {
         self.ensure_spawned();
-        self.active_cancel.store(true, Ordering::SeqCst);
-        self.generation = self.generation.wrapping_add(1);
+        self.turn_gen = self.turn_gen.wrapping_add(1);
         let req_cancel = Arc::new(AtomicBool::new(false));
         self.active_cancel = Arc::clone(&req_cancel);
-        self.thinking = true;
+        self.in_flight = true;
+        self.active_thinking = true;
         if let Some(tx) = &self.tx {
-            let _ = tx.send(WorkerCommand::Think {
-                generation: self.generation,
+            match tx.send(WorkerCommand::Think {
+                session_gen: self.session_gen,
+                turn_gen: self.turn_gen,
                 side,
                 player,
                 game,
                 cancel: req_cancel,
-            });
+            }) {
+                Ok(()) => Ok(()),
+                Err(send_err) => {
+                    self.in_flight = false;
+                    self.active_thinking = false;
+                    match send_err.0 {
+                        WorkerCommand::Think { player, .. } => Err(player),
+                        WorkerCommand::Shutdown => unreachable!(),
+                    }
+                }
+            }
+        } else {
+            self.in_flight = false;
+            self.active_thinking = false;
+            Err(player)
         }
     }
 
-    /// Polls without blocking for a completed decision matching the active generation.
-    pub fn poll_reply(&mut self) -> Option<WorkerReply> {
+    /// Polls without blocking for a completed or returned player from the background thread.
+    pub fn poll_reply(&mut self) -> Option<WorkerOutcome> {
         let rx = self.rx.as_ref()?;
         loop {
             match rx.try_recv() {
-                Ok(reply) if reply.generation == self.generation => {
-                    self.thinking = false;
-                    return Some(reply);
+                Ok(reply) => {
+                    self.in_flight = false;
+                    self.active_thinking = false;
+                    if reply.session_gen != self.session_gen {
+                        continue;
+                    }
+                    if reply.turn_gen != self.turn_gen {
+                        return Some(WorkerOutcome::ReturnedPlayer {
+                            side: reply.side,
+                            player: reply.player,
+                        });
+                    }
+                    return Some(WorkerOutcome::Completed {
+                        side: reply.side,
+                        player: reply.player,
+                        decision: reply.decision,
+                    });
                 }
-                Ok(_) => continue,
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => return None,
             }
         }

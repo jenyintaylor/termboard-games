@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use crate::core::{
     Action, ActionList, Coord, Game, GameMode, GameStatus, InlineText, PromotionChoice,
-    SearchStats, Side,
+    SearchStats, Side, TopologyKind, MAX_GAME_ACTIONS,
 };
 
 use super::surface::{Color, ScreenBuffer, Style};
@@ -15,6 +15,8 @@ use super::widgets::{
 
 const LIGHT_SQ_BG: Color = Color::Indexed(108);
 const DARK_SQ_BG: Color = Color::Indexed(65);
+const GO_BOARD_BG: Color = Color::Indexed(180);
+const GO_GRID_FG: Color = Color::Indexed(94);
 const LAST_LIGHT_BG: Color = Color::Indexed(143);
 const LAST_DARK_BG: Color = Color::Indexed(100);
 const SELECTED_BG: Color = Color::Indexed(32);
@@ -52,7 +54,7 @@ pub struct RenderView<'a> {
     /// Currently selected origin coordinate, if any.
     pub selected: Option<Coord>,
     /// Legal actions available from `selected`.
-    pub legal_targets: &'a ActionList<256>,
+    pub legal_targets: &'a ActionList<MAX_GAME_ACTIONS>,
     /// Whether the board perspective is flipped (Second side at bottom).
     pub flipped: bool,
     /// Whether ASCII-only rendering is enabled.
@@ -88,6 +90,12 @@ pub struct Layout {
     pub hud_w: u16,
 }
 
+/// Returns true if `(w, h)` can display a board of `(rows, cols)` without degradation.
+#[inline]
+pub fn viewport_fits(w: u16, h: u16, rows: u8, cols: u8) -> bool {
+    compute_layout(w, h, rows as u16, cols as u16).is_some()
+}
+
 /// Renders the entire interface into `buf` without performing heap allocations.
 pub fn render_ui(buf: &mut ScreenBuffer, view: &RenderView<'_>) {
     buf.clear(Style::plain());
@@ -96,7 +104,7 @@ pub fn render_ui(buf: &mut ScreenBuffer, view: &RenderView<'_>) {
     let geom = view.game.board().geometry();
 
     let Some(layout) = compute_layout(w, h, geom.rows as u16, geom.cols as u16) else {
-        render_too_small(buf, w, h);
+        render_too_small(buf, w, h, geom.rows as u16, geom.cols as u16);
         return;
     };
 
@@ -107,20 +115,35 @@ pub fn render_ui(buf: &mut ScreenBuffer, view: &RenderView<'_>) {
     }
     render_footer(buf, w, h, view);
 
+    let first_lbl = view.game.side_label(Side::First);
+    let second_lbl = view.game.side_label(Side::Second);
     match view.modal {
         RenderModal::None => {}
         RenderModal::Promotion(choices) => render_promotion_modal(buf, w, h, choices, view.ascii),
-        RenderModal::ModeSelect => render_mode_modal(buf, w, h, view.mode, view.ascii),
+        RenderModal::ModeSelect => {
+            render_mode_modal(buf, w, h, view.mode, first_lbl, second_lbl, view.ascii);
+        }
         RenderModal::Help => render_help_modal(buf, w, h, view.ascii),
     }
 }
 
+fn min_viewport_for(rows: u16, cols: u16) -> (u16, u16) {
+    let min_cell_w = if cols > 13 { 2 } else { 3 };
+    let min_w = (3 + 2 + cols.saturating_mul(min_cell_w) + 2).max(40);
+    let min_h = (2 + 1 + rows + 3).max(13);
+    (min_w, min_h)
+}
+
 fn compute_layout(w: u16, h: u16, rows: u16, cols: u16) -> Option<Layout> {
-    if w < 40 || h < 13 {
+    let (min_w, min_h) = min_viewport_for(rows, cols);
+    if w < min_w || h < min_h {
         return None;
     }
-    let tiers: [(u16, u16); 3] = [(6, 3), (4, 1), (3, 1)];
+    let tiers: [(u16, u16); 4] = [(6, 3), (4, 1), (3, 1), (2, 1)];
     for (cw, ch) in tiers {
+        if cw == 2 && cols <= 13 {
+            continue;
+        }
         let board_w = 3 + 2 + cols.saturating_mul(cw);
         let board_h = 2 + 1 + rows.saturating_mul(ch);
         if board_w + 2 <= w && board_h + 3 <= h {
@@ -152,16 +175,18 @@ fn compute_layout(w: u16, h: u16, rows: u16, cols: u16) -> Option<Layout> {
     None
 }
 
-fn render_too_small(buf: &mut ScreenBuffer, w: u16, h: u16) {
+fn render_too_small(buf: &mut ScreenBuffer, w: u16, h: u16, rows: u16, cols: u16) {
+    let (min_w, min_h) = min_viewport_for(rows, cols);
     let mut msg = InlineText::<40>::new();
     let _ = write!(msg, "Too small: {}x{}", w, h);
-    let hint = "Min 40x13 (q:quit)";
+    let mut hint = InlineText::<40>::new();
+    let _ = write!(hint, "Min {}x{} (q:quit)", min_w, min_h);
     let y = h / 2;
     let x1 = w.saturating_sub(msg.len() as u16) / 2;
     let x2 = w.saturating_sub(hint.len() as u16) / 2;
     let warn_style = Style::plain().with_fg(WARN_FG).bold();
     buf.write_str(x1, y.saturating_sub(1), w, msg.as_str(), warn_style);
-    buf.write_str(x2, y, w, hint, Style::plain().dim());
+    buf.write_str(x2, y, w, hint.as_str(), Style::plain().dim());
 }
 
 fn render_header(buf: &mut ScreenBuffer, w: u16, view: &RenderView<'_>) {
@@ -170,12 +195,16 @@ fn render_header(buf: &mut ScreenBuffer, w: u16, view: &RenderView<'_>) {
         .with_fg(Color::Indexed(252));
     buf.fill_rect(0, 0, w, 1, ' ', bar);
 
+    let mode_lbl = view.mode.label_for(
+        view.game.side_label(Side::First),
+        view.game.side_label(Side::Second),
+    );
     let mut left = InlineText::<64>::new();
     let _ = write!(
         left,
         " TERMCHESS | {} | {}",
         view.game.title(),
-        view.mode.label()
+        mode_lbl.as_str()
     );
     buf.write_str(0, 0, w, left.as_str(), bar.bold().with_fg(WHITE_PIECE_FG));
 
@@ -277,7 +306,17 @@ fn render_board(buf: &mut ScreenBuffer, layout: &Layout, view: &RenderView<'_>) 
             let coord = Coord::new(board_r as u8, board_c as u8);
             let sq_x = grid_x + disp_c * layout.cell_w;
             let sq_y = grid_y + disp_r * layout.cell_h;
-            render_square(buf, layout, view, coord, sq_x, sq_y, last_act, check_sq);
+            render_square(
+                buf,
+                layout,
+                view,
+                coord,
+                sq_x,
+                sq_y,
+                geom.topology,
+                last_act,
+                check_sq,
+            );
         }
     }
 
@@ -302,9 +341,11 @@ fn render_square(
     coord: Coord,
     sq_x: u16,
     sq_y: u16,
+    topology: TopologyKind,
     last_act: Option<Action>,
     check_sq: Option<Coord>,
 ) {
+    let is_intersections = topology == TopologyKind::Intersections;
     let is_light = (coord.row + coord.col).is_multiple_of(2);
     let is_cursor = coord == view.cursor;
     let is_selected = view.selected == Some(coord);
@@ -329,6 +370,8 @@ fn render_square(
         } else {
             LAST_DARK_BG
         }
+    } else if is_intersections {
+        GO_BOARD_BG
     } else if is_light {
         LIGHT_SQ_BG
     } else {
@@ -355,6 +398,9 @@ fn render_square(
     } else if is_target {
         let dot = if view.ascii { '*' } else { '●' };
         buf.put(mid_x, mid_y, dot, base_style.with_fg(TARGET_DOT_FG).bold());
+    } else if is_intersections {
+        let cross = if view.ascii { '+' } else { '┼' };
+        buf.put(mid_x, mid_y, cross, base_style.with_fg(GO_GRID_FG));
     }
 
     if is_cursor {
@@ -383,7 +429,9 @@ fn render_square(
                 ('▸', '◂')
             };
             buf.put(sq_x, mid_y, l, cstyle);
-            buf.put(sq_x + layout.cell_w - 1, mid_y, r, cstyle);
+            if layout.cell_w >= 3 {
+                buf.put(sq_x + layout.cell_w - 1, mid_y, r, cstyle);
+            }
         }
     } else if is_target && piece.is_some() && layout.cell_w >= 4 {
         let mstyle = base_style.with_fg(TARGET_DOT_FG).bold();

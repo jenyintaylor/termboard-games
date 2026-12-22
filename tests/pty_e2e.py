@@ -214,7 +214,7 @@ def test_promotion_over_pty() -> None:
     sess.wait_for("Select: a7")
 
     sess.send(b"k ")
-    sess.wait_for("PROMOTE PAWN")
+    sess.wait_for("PROMOTE PIECE")
 
     sess.send(b"r")
     sess.wait_for("a8=R+")
@@ -316,6 +316,37 @@ def test_fail_closed_cli() -> None:
     if no_tty.returncode == 0 or "TTY" not in no_tty.stderr:
         raise AssertionError(f"Expected fail-closed non-TTY error, got {no_tty}")
 
+    for flag, val in (("--width", "65535"), ("--width", "0"), ("--height", "999")):
+        bad_dim = subprocess.run(
+            [BIN, flag, val, "--once"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if bad_dim.returncode != 2 or f"invalid {flag}" not in bad_dim.stderr:
+            raise AssertionError(f"Expected fail-closed {flag} {val}, got {bad_dim}")
+
+
+def test_pty_hangup_eof_exits_cleanly() -> None:
+    """Verify closing the PTY master (EOF/POLLHUP) exits promptly with restored termios."""
+    sess = PtySession(["--mode", "hvh"], 100, 32)
+    sess.wait_for("TERMCHESS | Chess | HvH")
+
+    t0 = time.monotonic()
+    os.close(sess.master)
+    try:
+        rc = sess.proc.wait(timeout=0.5)
+    except subprocess.TimeoutExpired as exc:
+        sess.proc.kill()
+        sess.proc.wait()
+        os.close(sess.slave)
+        raise AssertionError("Process spun instead of exiting promptly on PTY EOF/HUP") from exc
+
+    elapsed = time.monotonic() - t0
+    os.close(sess.slave)
+    if rc != 0:
+        raise AssertionError(f"Expected exit code 0 on PTY EOF, got {rc} (in {elapsed:.3f}s)")
+
 
 def main() -> int:
     """Execute all real-PTY end-to-end verification tests."""
@@ -325,6 +356,7 @@ def main() -> int:
         test_avh_human_move_and_ai_reply,
         test_ava_autonomous_pause_step_and_cancel,
         test_live_resize_and_small_viewport,
+        test_pty_hangup_eof_exits_cleanly,
         test_fail_closed_cli,
     ]
     for fn in tests:

@@ -1,18 +1,24 @@
-//! Linux POSIX raw-mode terminal driver with deterministic RAII and signal teardown.
+//! Linux POSIX raw-mode terminal driver with deterministic RAII, EOF, and signal teardown.
 
 use std::ffi::c_void;
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
+
+use super::surface::{MAX_SURFACE_COLS, MAX_SURFACE_ROWS};
 
 const STDIN_FILENO: i32 = 0;
 const STDOUT_FILENO: i32 = 1;
 const TCSANOW: i32 = 0;
 const TIOCGWINSZ: usize = 0x5413;
 const POLLIN: i16 = 0x0001;
+const POLLERR: i16 = 0x0008;
+const POLLHUP: i16 = 0x0010;
+const POLLNVAL: i16 = 0x0020;
 const SIGINT: i32 = 2;
 const SIGTERM: i32 = 15;
 const SIGWINCH: i32 = 28;
+const SIG_ERR: usize = usize::MAX;
 
 const BRKINT: u32 = 0x0002;
 const INPCK: u32 = 0x0010;
@@ -31,6 +37,17 @@ const NCCS: usize = 32;
 
 const ENTER_TUI_SEQ: &[u8] = b"\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H";
 const LEAVE_TUI_SEQ: &[u8] = b"\x1b[0m\x1b[?25h\x1b[?1049l";
+
+/// Outcome of polling and reading raw input from stdin.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub enum PollRead {
+    /// Poll timed out or was interrupted by a signal with no bytes ready.
+    Timeout,
+    /// Read `n` raw input bytes into the caller's stack buffer.
+    Bytes(usize),
+    /// Stdin reached EOF or the controlling PTY hung up (`POLLHUP`/`POLLERR`).
+    Eof,
+}
 
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -68,10 +85,13 @@ extern "C" {
     fn ioctl(fd: i32, request: usize, ...) -> i32;
     fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
     fn read(fd: i32, buf: *mut c_void, count: usize) -> isize;
-    fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
+    fn signal(signum: i32, handler: usize) -> usize;
 }
 
 static SAVED_TERMIOS: Mutex<Option<Termios>> = Mutex::new(None);
+static PREV_SIGWINCH: AtomicUsize = AtomicUsize::new(SIG_ERR);
+static PREV_SIGINT: AtomicUsize = AtomicUsize::new(SIG_ERR);
+static PREV_SIGTERM: AtomicUsize = AtomicUsize::new(SIG_ERR);
 static RAW_ACTIVE: AtomicBool = AtomicBool::new(false);
 static RESIZE_PENDING: AtomicBool = AtomicBool::new(false);
 static INTERRUPT_PENDING: AtomicBool = AtomicBool::new(false);
@@ -90,12 +110,15 @@ pub fn is_interactive_tty() -> bool {
     unsafe { isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1 }
 }
 
-/// Queries the active terminal dimensions `(cols, rows)`, falling back to `(80, 24)`.
+/// Queries active terminal dimensions `(cols, rows)` clamped to bounded surface ceilings.
 pub fn terminal_size() -> (u16, u16) {
     let mut ws = Winsize::default();
     let ok = unsafe { ioctl(STDOUT_FILENO, TIOCGWINSZ, &mut ws) == 0 };
     if ok && ws.ws_col > 0 && ws.ws_row > 0 {
-        (ws.ws_col, ws.ws_row)
+        (
+            ws.ws_col.min(MAX_SURFACE_COLS),
+            ws.ws_row.min(MAX_SURFACE_ROWS),
+        )
     } else {
         (80, 24)
     }
@@ -111,36 +134,53 @@ pub fn interrupt_requested() -> bool {
     INTERRUPT_PENDING.load(Ordering::SeqCst)
 }
 
-/// Polls stdin for up to `timeout_ms` and reads available bytes into `buf` without allocating.
-pub fn poll_read_bytes(buf: &mut [u8], timeout_ms: i32) -> io::Result<usize> {
+/// Polls stdin for up to `timeout_ms` and reads available bytes, distinguishing EOF/HUP cleanly.
+pub fn poll_read_bytes(buf: &mut [u8], timeout_ms: i32) -> io::Result<PollRead> {
     let mut pfd = PollFd {
         fd: STDIN_FILENO,
         events: POLLIN,
         revents: 0,
     };
     let ready = unsafe { poll(&mut pfd, 1, timeout_ms) };
-    if ready <= 0 {
-        return Ok(0);
+    if ready < 0 {
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::Interrupted {
+            return Ok(PollRead::Timeout);
+        }
+        return Err(err);
+    }
+    if ready == 0 {
+        return Ok(PollRead::Timeout);
     }
     if (pfd.revents & POLLIN) == 0 {
-        return Ok(0);
+        if (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0 {
+            return Ok(PollRead::Eof);
+        }
+        return Ok(PollRead::Timeout);
     }
     let n = unsafe { read(STDIN_FILENO, buf.as_mut_ptr().cast::<c_void>(), buf.len()) };
     if n < 0 {
         let err = io::Error::last_os_error();
         if err.kind() == io::ErrorKind::Interrupted {
-            return Ok(0);
+            return Ok(PollRead::Timeout);
         }
         return Err(err);
     }
-    Ok(n as usize)
+    if n == 0 {
+        return Ok(PollRead::Eof);
+    }
+    Ok(PollRead::Bytes(n as usize))
 }
 
-/// Restores saved terminal attributes and exits the alternate screen buffer safely.
+/// Restores saved terminal attributes, prior signal handlers, and alternate screen cleanly.
 pub fn restore_terminal_state() {
     if !RAW_ACTIVE.swap(false, Ordering::SeqCst) {
         return;
     }
+    restore_signal(SIGWINCH, &PREV_SIGWINCH);
+    restore_signal(SIGINT, &PREV_SIGINT);
+    restore_signal(SIGTERM, &PREV_SIGTERM);
+
     if let Ok(guard) = SAVED_TERMIOS.lock() {
         if let Some(orig) = *guard {
             unsafe {
@@ -151,6 +191,15 @@ pub fn restore_terminal_state() {
     let mut out = io::stdout().lock();
     let _ = out.write_all(LEAVE_TUI_SEQ);
     let _ = out.flush();
+}
+
+fn restore_signal(sig: i32, slot: &AtomicUsize) {
+    let prev = slot.swap(SIG_ERR, Ordering::SeqCst);
+    if prev != SIG_ERR {
+        unsafe {
+            let _ = signal(sig, prev);
+        }
+    }
 }
 
 /// RAII guard that enters POSIX raw mode and guarantees terminal restoration on drop.
@@ -210,17 +259,27 @@ impl TerminalGuard {
         INTERRUPT_PENDING.store(false, Ordering::SeqCst);
         RAW_ACTIVE.store(true, Ordering::SeqCst);
 
+        let guard = Self { active: true };
         unsafe {
-            signal(SIGWINCH, handle_sigwinch);
-            signal(SIGINT, handle_terminate);
-            signal(SIGTERM, handle_terminate);
+            PREV_SIGWINCH.store(
+                signal(SIGWINCH, handle_sigwinch as *const () as usize),
+                Ordering::SeqCst,
+            );
+            PREV_SIGINT.store(
+                signal(SIGINT, handle_terminate as *const () as usize),
+                Ordering::SeqCst,
+            );
+            PREV_SIGTERM.store(
+                signal(SIGTERM, handle_terminate as *const () as usize),
+                Ordering::SeqCst,
+            );
         }
 
         let mut out = io::stdout().lock();
         out.write_all(ENTER_TUI_SEQ)?;
         out.flush()?;
 
-        Ok(Self { active: true })
+        Ok(guard)
     }
 
     /// Writes a rendered byte slice to stdout and flushes immediately.

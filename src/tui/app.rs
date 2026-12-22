@@ -4,16 +4,18 @@ use std::fmt::Write as _;
 use std::io;
 use std::time::{Duration, Instant};
 
-use crate::core::{ActionList, Coord, GameMode, InlineText, MatchSession, SearchStats, Side};
+use crate::core::{
+    ActionList, Coord, GameMode, InlineText, MatchSession, SearchStats, Side, MAX_GAME_ACTIONS,
+};
 
 use super::controller::default_cursor;
 use super::input::{decode_bytes, KeyEvent};
-use super::render::{render_ui, RenderModal, RenderView};
+use super::render::{render_ui, viewport_fits, RenderModal, RenderView};
 use super::surface::ScreenBuffer;
 use super::terminal::{
-    interrupt_requested, poll_read_bytes, take_resize_flag, terminal_size, TerminalGuard,
+    interrupt_requested, poll_read_bytes, take_resize_flag, terminal_size, PollRead, TerminalGuard,
 };
-use super::worker::AgentWorker;
+use super::worker::{AgentWorker, WorkerOutcome};
 
 pub(crate) const MIN_AVA_DELAY_MS: u64 = 0;
 pub(crate) const MAX_AVA_DELAY_MS: u64 = 2000;
@@ -54,12 +56,14 @@ pub struct TuiApp<F: SessionFactory> {
     pub(crate) screen: ScreenBuffer,
     pub(crate) cursor: Coord,
     pub(crate) selected: Option<Coord>,
-    pub(crate) legal_targets: ActionList<256>,
+    pub(crate) legal_targets: ActionList<MAX_GAME_ACTIONS>,
     pub(crate) flipped: bool,
     pub(crate) ascii: bool,
     pub(crate) ava_paused: bool,
     pub(crate) ava_step_pending: bool,
     pub(crate) ava_delay_ms: u64,
+    pub(crate) agent_halted: bool,
+    pub(crate) viewport_too_small: bool,
     pub(crate) next_agent_at: Instant,
     pub(crate) last_stats: Option<SearchStats>,
     pub(crate) status_note: InlineText<96>,
@@ -80,11 +84,14 @@ impl<F: SessionFactory> TuiApp<F> {
                 }
             );
         let cursor = default_cursor(session.game(), flipped);
+        let geom = session.game().board().geometry();
+        let screen = ScreenBuffer::new(width, height);
+        let too_small = !viewport_fits(screen.width(), screen.height(), geom.rows, geom.cols);
         let mut app = Self {
             factory,
             session,
             worker,
-            screen: ScreenBuffer::new(width, height),
+            screen,
             cursor,
             selected: None,
             legal_targets: ActionList::new(),
@@ -95,6 +102,8 @@ impl<F: SessionFactory> TuiApp<F> {
             ava_delay_ms: config
                 .ava_delay_ms
                 .clamp(MIN_AVA_DELAY_MS, MAX_AVA_DELAY_MS),
+            agent_halted: false,
+            viewport_too_small: too_small,
             next_agent_at: Instant::now(),
             last_stats: None,
             status_note: InlineText::new(),
@@ -141,7 +150,7 @@ impl<F: SessionFactory> TuiApp<F> {
         self.ava_paused
     }
 
-    /// Runs the full interactive TTY event loop until the user quits or signals termination.
+    /// Runs the full interactive TTY event loop until the user quits, EOF, or signal exit.
     pub fn run_interactive(&mut self) -> io::Result<()> {
         let mut guard = TerminalGuard::enter()?;
         let (mut w, mut h) = terminal_size();
@@ -173,23 +182,26 @@ impl<F: SessionFactory> TuiApp<F> {
                 self.dirty = false;
             }
 
-            let read_n = poll_read_bytes(&mut raw_buf, 25)?;
-            if read_n > 0 {
-                let count = decode_bytes(&raw_buf[..read_n], &mut keys);
-                let mut should_quit = false;
-                for &key in &keys[..count] {
-                    if !self.handle_key(key) {
-                        should_quit = true;
+            match poll_read_bytes(&mut raw_buf, 25)? {
+                PollRead::Timeout => {}
+                PollRead::Eof => break,
+                PollRead::Bytes(read_n) => {
+                    let count = decode_bytes(&raw_buf[..read_n], &mut keys);
+                    let mut should_quit = false;
+                    for &key in &keys[..count] {
+                        if !self.handle_key(key) {
+                            should_quit = true;
+                            break;
+                        }
+                    }
+                    if should_quit {
                         break;
                     }
-                }
-                if should_quit {
-                    break;
                 }
             }
         }
 
-        self.worker.cancel_active();
+        self.worker.cancel_session();
         Ok(())
     }
 
@@ -208,6 +220,13 @@ impl<F: SessionFactory> TuiApp<F> {
     }
 
     fn draw_into_buffer(&mut self) {
+        let geom = self.session.game().board().geometry();
+        self.viewport_too_small = !viewport_fits(
+            self.screen.width(),
+            self.screen.height(),
+            geom.rows,
+            geom.cols,
+        );
         let modal = match self.modal {
             ActiveModal::None => RenderModal::None,
             ActiveModal::Promotion { from, to } => {
@@ -238,40 +257,32 @@ impl<F: SessionFactory> TuiApp<F> {
 
     /// Advances asynchronous agent polling and scheduling without blocking.
     pub fn tick_agent(&mut self) {
-        if let Some(reply) = self.worker.poll_reply() {
-            self.session.checkin_player(reply.side, reply.player);
-            if reply.side == self.session.game().side_to_move() {
-                if let Some(decision) = reply.decision {
-                    if let Ok(rec) = self.session.apply_action(decision.action) {
-                        self.last_stats = Some(decision.stats);
-                        self.selected = None;
-                        self.legal_targets.clear();
-                        let mut note = InlineText::<96>::new();
-                        let _ = write!(
-                            note,
-                            "{} played {} (d{} {}n {}ms)",
-                            self.session.game().side_label(rec.side),
-                            rec.notation.as_str(),
-                            decision.stats.depth,
-                            decision.stats.nodes,
-                            decision.stats.elapsed_ms
-                        );
-                        self.status_note = note;
-                        let delay = if self.session.mode() == GameMode::AvA {
-                            self.ava_delay_ms
-                        } else {
-                            0
-                        };
-                        self.next_agent_at = Instant::now() + Duration::from_millis(delay);
+        if let Some(outcome) = self.worker.poll_reply() {
+            match outcome {
+                WorkerOutcome::ReturnedPlayer { side, player } => {
+                    self.ava_step_pending = false;
+                    self.session.checkin_player(side, player);
+                }
+                WorkerOutcome::Completed {
+                    side,
+                    player,
+                    decision,
+                } => {
+                    self.session.checkin_player(side, player);
+                    let blocked = self.modal != ActiveModal::None
+                        || (self.session.mode() == GameMode::AvA
+                            && self.ava_paused
+                            && !self.ava_step_pending);
+                    if !blocked && side == self.session.game().side_to_move() {
+                        self.ava_step_pending = false;
+                        self.apply_agent_decision(decision);
                     }
-                } else {
-                    self.set_note("Agent had no legal action");
                 }
             }
             self.dirty = true;
         }
 
-        if self.modal != ActiveModal::None || self.worker.is_thinking() {
+        if self.agent_halted || self.modal != ActiveModal::None || self.worker.is_busy() {
             return;
         }
         if !self.session.is_agent_turn() {
@@ -284,24 +295,65 @@ impl<F: SessionFactory> TuiApp<F> {
             return;
         }
 
-        self.ava_step_pending = false;
         let side = self.session.game().side_to_move();
         let Some(player) = self.session.checkout_player(side) else {
             return;
         };
         let snapshot = self.session.game().clone_game();
-        self.worker.start_think(side, player, snapshot);
+        if let Err(returned) = self.worker.start_think(side, player, snapshot) {
+            self.session.checkin_player(side, returned);
+            return;
+        }
         self.dirty = true;
     }
 
+    fn apply_agent_decision(&mut self, decision: Option<crate::core::AgentDecision>) {
+        let Some(decision) = decision else {
+            self.agent_halted = true;
+            self.set_note("Agent halted: no legal action");
+            return;
+        };
+        match self.session.apply_action(decision.action) {
+            Ok(rec) => {
+                self.last_stats = Some(decision.stats);
+                self.selected = None;
+                self.legal_targets.clear();
+                let mut note = InlineText::<96>::new();
+                let _ = write!(
+                    note,
+                    "{} played {} (d{} {}n {}ms)",
+                    self.session.game().side_label(rec.side),
+                    rec.notation.as_str(),
+                    decision.stats.depth,
+                    decision.stats.nodes,
+                    decision.stats.elapsed_ms
+                );
+                self.status_note = note;
+                let delay = if self.session.mode() == GameMode::AvA {
+                    self.ava_delay_ms
+                } else {
+                    0
+                };
+                self.next_agent_at = Instant::now() + Duration::from_millis(delay);
+            }
+            Err(err) => {
+                self.agent_halted = true;
+                let mut note = InlineText::<96>::new();
+                let _ = write!(note, "Agent halted: {} (press r to restart)", err);
+                self.status_note = note;
+            }
+        }
+    }
+
     pub(crate) fn reset_match(&mut self, mode: GameMode, auto_flip: bool) {
-        self.worker.cancel_active();
+        self.worker.cancel_session();
         self.session = self.factory.create_session(mode);
         self.selected = None;
         self.legal_targets.clear();
         self.last_stats = None;
         self.ava_paused = false;
         self.ava_step_pending = false;
+        self.agent_halted = false;
         self.next_agent_at = Instant::now();
         if auto_flip {
             self.flipped = matches!(

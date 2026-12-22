@@ -9,7 +9,9 @@ use std::time::Instant;
 use termchess::chess::{parse_fen, perft, ChessGame, START_FEN};
 use termchess::core::{GameMode, HumanPlayer, MatchSession, Player, SearchLimits, Side};
 use termchess::engine::{ChessAgent, SearchEngine, DEFAULT_TT_MIB};
-use termchess::tui::{terminal_size, SessionFactory, TuiApp, TuiConfig};
+use termchess::tui::{
+    terminal_size, SessionFactory, TuiApp, TuiConfig, MAX_SURFACE_COLS, MAX_SURFACE_ROWS,
+};
 
 struct CliOptions {
     mode: GameMode,
@@ -234,14 +236,24 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<CliOptions, Str
                 let w: u16 = val
                     .parse()
                     .map_err(|_| format!("invalid --width `{val}`"))?;
-                opts.width = Some(w.max(1));
+                if w == 0 || w > MAX_SURFACE_COLS {
+                    return Err(format!(
+                        "invalid --width `{val}` (expected 1..={MAX_SURFACE_COLS})"
+                    ));
+                }
+                opts.width = Some(w);
             }
             "--height" => {
                 let val = next_val(&mut args, "--height")?;
                 let h: u16 = val
                     .parse()
                     .map_err(|_| format!("invalid --height `{val}`"))?;
-                opts.height = Some(h.max(1));
+                if h == 0 || h > MAX_SURFACE_ROWS {
+                    return Err(format!(
+                        "invalid --height `{val}` (expected 1..={MAX_SURFACE_ROWS})"
+                    ));
+                }
+                opts.height = Some(h);
             }
             unknown => return Err(format!("unknown argument `{unknown}`")),
         }
@@ -355,8 +367,8 @@ OPTIONS:
   --ascii | --unicode    Select ASCII fallback or Unicode pieces (default: unicode)
   --flip                 Flip board orientation
   --once                 Render one ANSI snapshot to stdout and exit
-  --width <cols>         Override viewport width (useful with --once)
-  --height <rows>        Override viewport height (useful with --once)
+  --width <1..={}>     Override viewport width (useful with --once)
+  --height <1..={}>    Override viewport height (useful with --once)
   --bench                Run Perft, Search, and TUI diff benchmarks
   -h, --help             Print this help message
   -V, --version          Print version
@@ -369,6 +381,8 @@ CONTROLS:
   p / n / [ / ]          AvA pause-resume / single-step / slower / faster
   f / r / ? / q          Flip board / restart / help / quit",
         env!("CARGO_PKG_VERSION"),
-        DEFAULT_TT_MIB
+        DEFAULT_TT_MIB,
+        MAX_SURFACE_COLS,
+        MAX_SURFACE_ROWS
     );
 }

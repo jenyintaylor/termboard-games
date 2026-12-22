@@ -154,6 +154,7 @@ fn agent_vs_agent_match_plays_legal_moves_and_terminates_cleanly() {
         let snapshot = session.game().clone_game();
         let decision = session
             .active_player_mut()
+            .expect("active player checked in")
             .choose_action(snapshot.as_ref(), &cancel)
             .expect("agent produced legal decision");
         session

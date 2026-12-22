@@ -41,7 +41,7 @@ pub enum KeyEvent {
     CtrlC,
     /// Numeric selection key (`1`..`9`).
     Digit(u8),
-    /// Letter key needed for context-sensitive overlays such as promotions (`b`, `n`, `q`, `r`).
+    /// Context-sensitive lowercase ASCII letter key for game-defined dialogs.
     Char(char),
 }
 
@@ -53,28 +53,30 @@ pub fn decode_bytes(bytes: &[u8], out: &mut [KeyEvent]) -> usize {
     while i < bytes.len() && written < out.len() {
         let b = bytes[i];
         if b == 0x1b {
-            if i + 2 < bytes.len() && (bytes[i + 1] == b'[' || bytes[i + 1] == b'O') {
-                let code = bytes[i + 2];
-                let ev = match code {
-                    b'A' => Some(KeyEvent::Up),
-                    b'B' => Some(KeyEvent::Down),
-                    b'C' => Some(KeyEvent::Right),
-                    b'D' => Some(KeyEvent::Left),
-                    _ => None,
-                };
-                if let Some(key) = ev {
-                    out[written] = key;
-                    written += 1;
-                    i += 3;
+            if i + 1 < bytes.len() && bytes[i + 1] == b'[' {
+                let mut end = i + 2;
+                while end < bytes.len() && (0x20..=0x3f).contains(&bytes[end]) {
+                    end += 1;
+                }
+                if end < bytes.len() && (0x40..=0x7e).contains(&bytes[end]) {
+                    if end == i + 2 {
+                        if let Some(key) = map_arrow(bytes[end]) {
+                            out[written] = key;
+                            written += 1;
+                        }
+                    }
+                    i = end + 1;
                     continue;
                 }
+                i = end;
+                continue;
+            }
+            if i + 2 < bytes.len() && bytes[i + 1] == b'O' {
+                if let Some(key) = map_arrow(bytes[i + 2]) {
+                    out[written] = key;
+                    written += 1;
+                }
                 i += 3;
-                while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
-                    i += 1;
-                }
-                if i < bytes.len() {
-                    i += 1;
-                }
                 continue;
             }
             out[written] = KeyEvent::Escape;
@@ -102,7 +104,8 @@ pub fn decode_bytes(bytes: &[u8], out: &mut [KeyEvent]) -> usize {
             b'?' => Some(KeyEvent::ToggleHelp),
             b'q' | b'Q' => Some(KeyEvent::Quit),
             b'1'..=b'9' => Some(KeyEvent::Digit(b - b'0')),
-            b'b' | b'B' => Some(KeyEvent::Char('b')),
+            b'a'..=b'z' => Some(KeyEvent::Char(b as char)),
+            b'A'..=b'Z' => Some(KeyEvent::Char((b + 32) as char)),
             _ => None,
         };
 
@@ -114,4 +117,15 @@ pub fn decode_bytes(bytes: &[u8], out: &mut [KeyEvent]) -> usize {
     }
 
     written
+}
+
+#[inline]
+const fn map_arrow(code: u8) -> Option<KeyEvent> {
+    match code {
+        b'A' => Some(KeyEvent::Up),
+        b'B' => Some(KeyEvent::Down),
+        b'C' => Some(KeyEvent::Right),
+        b'D' => Some(KeyEvent::Left),
+        _ => None,
+    }
 }

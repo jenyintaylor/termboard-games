@@ -5,6 +5,9 @@ use std::fmt;
 use super::coord::Coord;
 use super::piece::{PieceView, Side};
 
+/// Fixed capacity of `Game` trait action buffers (covers Chess 218, Go 362, Shogi 593).
+pub const MAX_GAME_ACTIONS: usize = 640;
+
 /// Universal board-game action supporting Chess, Shogi, and Go semantics.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
 pub enum Action {

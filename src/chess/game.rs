@@ -4,7 +4,7 @@ use std::any::Any;
 
 use crate::core::{
     Action, ActionList, Board, Coord, DrawReason, EndReason, Game, GameError, GameStatus,
-    InlineText, MoveRecord, Piece, PromotionChoice, Side,
+    InlineText, MoveRecord, Piece, PromotionChoice, Side, MAX_GAME_ACTIONS,
 };
 
 use super::board::{ChessBoard, UndoEntry};
@@ -167,15 +167,19 @@ impl Game for ChessGame {
         self.history.len() as u32
     }
 
-    fn legal_actions_into(&self, out: &mut ActionList<256>) {
+    fn legal_actions_into(&self, out: &mut ActionList<MAX_GAME_ACTIONS>) {
+        out.clear();
         if self.status.is_terminal() {
-            out.clear();
             return;
         }
-        generate_legal_moves_ref(&self.board, out);
+        let mut all = ActionList::<256>::new();
+        generate_legal_moves_ref(&self.board, &mut all);
+        for action in all.iter() {
+            out.push(action);
+        }
     }
 
-    fn legal_targets_from(&self, from: Coord, out: &mut ActionList<256>) {
+    fn legal_targets_from(&self, from: Coord, out: &mut ActionList<MAX_GAME_ACTIONS>) {
         out.clear();
         if self.status.is_terminal() {
             return;
@@ -206,7 +210,7 @@ impl Game for ChessGame {
         if to.row != promo_row {
             return &[];
         }
-        let mut targets = ActionList::<256>::new();
+        let mut targets = ActionList::<MAX_GAME_ACTIONS>::new();
         self.legal_targets_from(from, &mut targets);
         let has_promo_move = targets.iter().any(|a| {
             matches!(

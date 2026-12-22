@@ -11,7 +11,7 @@ use termchess::core::{
     ActionList, Board, GameMode, GameStatus, HumanPlayer, MatchSession, SearchLimits, Side,
 };
 use termchess::engine::SearchEngine;
-use termchess::tui::{KeyEvent, SessionFactory, TuiApp, TuiConfig};
+use termchess::tui::{Color, KeyEvent, ScreenBuffer, SessionFactory, Style, TuiApp, TuiConfig};
 
 struct CountingAlloc;
 
@@ -104,5 +104,39 @@ fn chess_engine_and_tui_steady_state_perform_zero_heap_allocations() {
         after - before,
         0,
         "expected zero heap allocations in movegen/perft/san/search/tui steady-state hot paths"
+    );
+
+    let mut screen = ScreenBuffer::new(40, 14);
+    let _ = screen.diff_into_output();
+    screen.resize(110, 34);
+    let _ = screen.diff_into_output();
+
+    let resize_before = ALLOC_COUNT.load(Ordering::SeqCst);
+    for frame in 0..4u16 {
+        for r in 0..screen.height() {
+            for c in 0..screen.width() {
+                let even = ((r + c + frame) & 1) == 0;
+                let style = if even {
+                    Style::plain()
+                        .with_fg(Color::Indexed(226))
+                        .with_bg(Color::Indexed(21))
+                        .bold()
+                } else {
+                    Style::plain()
+                        .with_fg(Color::Indexed(231))
+                        .with_bg(Color::Indexed(90))
+                        .dim()
+                };
+                screen.put(c, r, if even { 'X' } else { 'O' }, style);
+            }
+        }
+        let emitted = screen.diff_into_output();
+        assert!(!emitted.is_empty());
+    }
+    let resize_after = ALLOC_COUNT.load(Ordering::SeqCst);
+    assert_eq!(
+        resize_after - resize_before,
+        0,
+        "expected zero heap allocations on worst-case full-screen style-transition repaints after resize"
     );
 }

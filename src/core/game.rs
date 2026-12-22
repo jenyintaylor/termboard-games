@@ -3,7 +3,7 @@
 use std::any::Any;
 use std::fmt;
 
-use super::action::{Action, ActionList, MoveRecord, PromotionChoice};
+use super::action::{Action, ActionList, MoveRecord, PromotionChoice, MAX_GAME_ACTIONS};
 use super::board::Board;
 use super::coord::Coord;
 use super::piece::Side;
@@ -147,10 +147,10 @@ pub trait Game: Send {
     fn ply_count(&self) -> u32;
 
     /// Writes all strictly legal actions into the caller-owned reusable stack buffer.
-    fn legal_actions_into(&self, out: &mut ActionList<256>);
+    fn legal_actions_into(&self, out: &mut ActionList<MAX_GAME_ACTIONS>);
 
     /// Writes all legal actions originating at `from` into `out`.
-    fn legal_targets_from(&self, from: Coord, out: &mut ActionList<256>);
+    fn legal_targets_from(&self, from: Coord, out: &mut ActionList<MAX_GAME_ACTIONS>);
 
     /// Returns promotion options required when moving from `from` to `to` (empty if none).
     fn promotion_choices(&self, from: Coord, to: Coord) -> &'static [PromotionChoice];

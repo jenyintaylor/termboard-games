@@ -6,7 +6,10 @@ use std::time::{Duration, Instant};
 use termchess::chess::ChessGame;
 use termchess::core::{Coord, GameMode, HumanPlayer, MatchSession, Player, SearchLimits, Side};
 use termchess::engine::ChessAgent;
-use termchess::tui::{decode_bytes, KeyEvent, SessionFactory, TuiApp, TuiConfig};
+use termchess::tui::{
+    decode_bytes, KeyEvent, ScreenBuffer, SessionFactory, TuiApp, TuiConfig, MAX_SURFACE_COLS,
+    MAX_SURFACE_ROWS,
+};
 
 struct ChessFactory {
     fen: Option<String>,
@@ -222,4 +225,92 @@ fn renderer_handles_large_medium_tiny_and_too_small_viewports_cleanly() {
             assert!(text.contains("TERMCHESS"));
         }
     }
+}
+
+#[test]
+fn decode_bytes_skips_unknown_csi_and_ss3_without_swallowing_next_keys() {
+    let input = b"\x1b[Hq\x1b[Fj\x1b[Zk\x1bOPh\x1b[1;5Al\x1b[200~u";
+    let mut out = [KeyEvent::Escape; 16];
+    let n = decode_bytes(input, &mut out);
+    assert_eq!(
+        &out[..n],
+        &[
+            KeyEvent::Quit,
+            KeyEvent::Down,
+            KeyEvent::Up,
+            KeyEvent::Left,
+            KeyEvent::Right,
+            KeyEvent::Unselect,
+        ]
+    );
+}
+
+#[test]
+fn quit_works_on_too_small_viewport_even_when_modal_is_open() {
+    let mut app = TuiApp::new(
+        ChessFactory { fen: None },
+        TuiConfig {
+            mode: GameMode::HvH,
+            ascii: false,
+            flipped: false,
+            ava_delay_ms: 0,
+        },
+        100,
+        32,
+    );
+    app.handle_key(KeyEvent::ModeMenu);
+    let _ = app.render_snapshot(20, 6);
+    assert!(
+        !app.handle_key(KeyEvent::Quit),
+        "q must exit immediately when viewport is too small even with ModeSelect open"
+    );
+}
+
+#[test]
+fn screen_buffer_clamps_extreme_dimensions_without_oom() {
+    let mut buf = ScreenBuffer::new(u16::MAX, u16::MAX);
+    assert_eq!(buf.width(), MAX_SURFACE_COLS);
+    assert_eq!(buf.height(), MAX_SURFACE_ROWS);
+
+    buf.resize(0, 0);
+    assert_eq!(buf.width(), 1);
+    assert_eq!(buf.height(), 1);
+}
+
+#[test]
+fn rapid_ava_restart_and_pause_churn_preserves_players_without_panic() {
+    let mut app = TuiApp::new(
+        ChessFactory { fen: None },
+        TuiConfig {
+            mode: GameMode::AvA,
+            ascii: true,
+            flipped: false,
+            ava_delay_ms: 0,
+        },
+        100,
+        32,
+    );
+
+    for i in 0..8 {
+        app.tick_agent();
+        if i % 2 == 0 {
+            app.handle_key(KeyEvent::TogglePause);
+            app.tick_agent();
+            app.handle_key(KeyEvent::TogglePause);
+        } else {
+            app.handle_key(KeyEvent::Restart);
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    app.handle_key(KeyEvent::TogglePause);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while app.session().active_player().is_none() && Instant::now() < deadline {
+        app.tick_agent();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        app.session().active_player().is_some(),
+        "active player must return cleanly to MatchSession after pause/restart churn"
+    );
 }
