@@ -1,0 +1,16 @@
+//! Zero-allocation terminal user interface built strictly over `core` domain traits.
+
+pub mod app;
+pub mod controller;
+pub mod input;
+pub mod render;
+pub mod surface;
+pub mod terminal;
+pub mod widgets;
+pub mod worker;
+
+pub use app::{SessionFactory, TuiApp, TuiConfig};
+pub use input::{decode_bytes, KeyEvent};
+pub use surface::{Cell, Color, ScreenBuffer, Style};
+pub use terminal::{is_interactive_tty, terminal_size, TerminalGuard};
+pub use worker::AgentWorker;

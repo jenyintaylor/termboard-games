@@ -1,0 +1,237 @@
+//! Unit and state-machine tests for TUI input decoding, Vim controls, modes, and viewports.
+
+use std::thread;
+use std::time::{Duration, Instant};
+
+use termchess::chess::ChessGame;
+use termchess::core::{Coord, GameMode, HumanPlayer, MatchSession, Player, SearchLimits, Side};
+use termchess::engine::ChessAgent;
+use termchess::tui::{decode_bytes, KeyEvent, SessionFactory, TuiApp, TuiConfig};
+
+struct ChessFactory {
+    fen: Option<String>,
+}
+
+impl SessionFactory for ChessFactory {
+    fn create_session(&self, mode: GameMode) -> MatchSession {
+        let game = match &self.fen {
+            Some(f) => ChessGame::from_fen(f).expect("valid FEN"),
+            None => ChessGame::new(),
+        };
+        let limits = SearchLimits {
+            max_depth: 3,
+            max_time_ms: 80,
+            max_nodes: 4_000,
+        };
+        let (p1, p2): (Box<dyn Player>, Box<dyn Player>) = match mode {
+            GameMode::HvH => (
+                Box::new(HumanPlayer::new("White", Side::First)),
+                Box::new(HumanPlayer::new("Black", Side::Second)),
+            ),
+            GameMode::AvH {
+                human_side: Side::First,
+            } => (
+                Box::new(HumanPlayer::new("You", Side::First)),
+                Box::new(ChessAgent::new("AI", Side::Second, limits, 1)),
+            ),
+            GameMode::AvH {
+                human_side: Side::Second,
+            } => (
+                Box::new(ChessAgent::new("AI", Side::First, limits, 1)),
+                Box::new(HumanPlayer::new("You", Side::Second)),
+            ),
+            GameMode::AvA => (
+                Box::new(ChessAgent::new("AI-W", Side::First, limits, 1)),
+                Box::new(ChessAgent::new("AI-B", Side::Second, limits, 1)),
+            ),
+        };
+        MatchSession::new(Box::new(game), p1, p2, mode)
+    }
+
+    fn create_agents(&self) -> [Box<dyn Player>; 2] {
+        let limits = SearchLimits {
+            max_depth: 3,
+            max_time_ms: 80,
+            max_nodes: 4_000,
+        };
+        [
+            Box::new(ChessAgent::new("AI-W", Side::First, limits, 1)),
+            Box::new(ChessAgent::new("AI-B", Side::Second, limits, 1)),
+        ]
+    }
+}
+
+#[test]
+fn decode_bytes_maps_vim_arrows_space_unselect_and_modifiers() {
+    let input = b"hjkl u\x1b[A\x1b[B\x1b[C\x1b[Dmpn[]fr?q\x03\x1b";
+    let mut out = [KeyEvent::Escape; 32];
+    let n = decode_bytes(input, &mut out);
+    assert_eq!(
+        &out[..n],
+        &[
+            KeyEvent::Left,
+            KeyEvent::Down,
+            KeyEvent::Up,
+            KeyEvent::Right,
+            KeyEvent::SelectConfirm,
+            KeyEvent::Unselect,
+            KeyEvent::Up,
+            KeyEvent::Down,
+            KeyEvent::Right,
+            KeyEvent::Left,
+            KeyEvent::ModeMenu,
+            KeyEvent::TogglePause,
+            KeyEvent::StepAgent,
+            KeyEvent::Slower,
+            KeyEvent::Faster,
+            KeyEvent::FlipBoard,
+            KeyEvent::Restart,
+            KeyEvent::ToggleHelp,
+            KeyEvent::Quit,
+            KeyEvent::CtrlC,
+            KeyEvent::Escape,
+        ]
+    );
+}
+
+#[test]
+fn vim_hjkl_space_select_u_unselect_and_space_confirm_flow() {
+    let mut app = TuiApp::new(
+        ChessFactory { fen: None },
+        TuiConfig {
+            mode: GameMode::HvH,
+            ascii: false,
+            flipped: false,
+            ava_delay_ms: 0,
+        },
+        100,
+        32,
+    );
+
+    assert_eq!(app.cursor(), Coord::new(6, 4));
+    assert_eq!(app.selected(), None);
+
+    app.handle_key(KeyEvent::SelectConfirm);
+    assert_eq!(app.selected(), Some(Coord::new(6, 4)));
+
+    app.handle_key(KeyEvent::Unselect);
+    assert_eq!(app.selected(), None);
+
+    app.handle_key(KeyEvent::SelectConfirm);
+    app.handle_key(KeyEvent::Up);
+    app.handle_key(KeyEvent::Up);
+    app.handle_key(KeyEvent::Up);
+    app.handle_key(KeyEvent::SelectConfirm);
+    assert_eq!(app.session().game().ply_count(), 0);
+    assert_eq!(app.selected(), Some(Coord::new(6, 4)));
+
+    app.handle_key(KeyEvent::Down);
+    app.handle_key(KeyEvent::SelectConfirm);
+    assert_eq!(app.session().game().ply_count(), 1);
+    assert_eq!(app.selected(), None);
+    assert_eq!(app.session().game().history()[0].notation.as_str(), "e4");
+}
+
+#[test]
+fn promotion_picker_supports_keyboard_underpromotion_and_cancel() {
+    let mut app = TuiApp::new(
+        ChessFactory {
+            fen: Some("4k3/P7/8/8/8/8/8/4K3 w - - 0 1".to_string()),
+        },
+        TuiConfig {
+            mode: GameMode::HvH,
+            ascii: false,
+            flipped: false,
+            ava_delay_ms: 0,
+        },
+        100,
+        32,
+    );
+
+    while app.cursor().col > 0 {
+        app.handle_key(KeyEvent::Left);
+    }
+    while app.cursor().row > 1 {
+        app.handle_key(KeyEvent::Up);
+    }
+    assert_eq!(app.cursor(), Coord::new(1, 0));
+
+    app.handle_key(KeyEvent::SelectConfirm);
+    app.handle_key(KeyEvent::Up);
+    app.handle_key(KeyEvent::SelectConfirm);
+    assert_eq!(app.session().game().ply_count(), 0);
+
+    app.handle_key(KeyEvent::Unselect);
+    app.handle_key(KeyEvent::SelectConfirm);
+    app.handle_key(KeyEvent::Digit(4));
+    assert_eq!(app.session().game().ply_count(), 1);
+    assert_eq!(app.session().game().history()[0].notation.as_str(), "a8=N");
+}
+
+#[test]
+fn mode_switching_and_async_agent_execution_work_across_all_three_modes() {
+    let mut app = TuiApp::new(
+        ChessFactory { fen: None },
+        TuiConfig {
+            mode: GameMode::HvH,
+            ascii: true,
+            flipped: false,
+            ava_delay_ms: 0,
+        },
+        100,
+        32,
+    );
+
+    app.handle_key(KeyEvent::ModeMenu);
+    app.handle_key(KeyEvent::Digit(4));
+    assert_eq!(app.session().mode(), GameMode::AvA);
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while app.session().game().ply_count() < 2 && Instant::now() < deadline {
+        app.tick_agent();
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        app.session().game().ply_count() >= 2,
+        "expected AvA to advance at least 2 plies"
+    );
+
+    app.handle_key(KeyEvent::TogglePause);
+    assert!(app.is_ava_paused());
+
+    app.handle_key(KeyEvent::ModeMenu);
+    app.handle_key(KeyEvent::Digit(2));
+    assert_eq!(
+        app.session().mode(),
+        GameMode::AvH {
+            human_side: Side::First
+        }
+    );
+    assert_eq!(app.session().game().ply_count(), 0);
+}
+
+#[test]
+fn renderer_handles_large_medium_tiny_and_too_small_viewports_cleanly() {
+    let mut app = TuiApp::new(
+        ChessFactory { fen: None },
+        TuiConfig {
+            mode: GameMode::HvH,
+            ascii: false,
+            flipped: false,
+            ava_delay_ms: 0,
+        },
+        110,
+        34,
+    );
+
+    for &(w, h) in &[(110, 34), (80, 24), (44, 14), (24, 8), (100, 32)] {
+        let out = app.render_snapshot(w, h);
+        let text = String::from_utf8_lossy(out);
+        assert!(!text.is_empty());
+        if w < 40 || h < 13 {
+            assert!(text.contains("Too small"));
+        } else {
+            assert!(text.contains("TERMCHESS"));
+        }
+    }
+}

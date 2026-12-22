@@ -1,0 +1,321 @@
+//! Keyboard command controller for Vim navigation, Space select/act, `u` unselect, and modals.
+
+use std::fmt::Write as _;
+use std::time::Instant;
+
+use crate::core::{Action, Coord, Game, GameMode, InlineText, PromotionChoice, Side, TopologyKind};
+
+use super::app::{ActiveModal, SessionFactory, TuiApp, AVA_DELAY_STEP_MS, MAX_AVA_DELAY_MS};
+use super::input::KeyEvent;
+use super::render::format_coord;
+
+impl<F: SessionFactory> TuiApp<F> {
+    /// Processes a single keyboard event; returns `false` when the application should exit.
+    pub fn handle_key(&mut self, key: KeyEvent) -> bool {
+        if key == KeyEvent::CtrlC {
+            return false;
+        }
+
+        self.dirty = true;
+        match self.modal {
+            ActiveModal::Promotion { from, to } => {
+                self.handle_promotion_key(from, to, key);
+                return true;
+            }
+            ActiveModal::ModeSelect => {
+                self.handle_mode_key(key);
+                return true;
+            }
+            ActiveModal::Help => {
+                if matches!(
+                    key,
+                    KeyEvent::ToggleHelp
+                        | KeyEvent::Escape
+                        | KeyEvent::Unselect
+                        | KeyEvent::SelectConfirm
+                        | KeyEvent::Enter
+                ) {
+                    self.modal = ActiveModal::None;
+                } else if key == KeyEvent::Quit {
+                    return false;
+                }
+                return true;
+            }
+            ActiveModal::None => {}
+        }
+
+        match key {
+            KeyEvent::Quit => return false,
+            KeyEvent::Left => self.move_cursor(0, -1),
+            KeyEvent::Right => self.move_cursor(0, 1),
+            KeyEvent::Up => self.move_cursor(-1, 0),
+            KeyEvent::Down => self.move_cursor(1, 0),
+            KeyEvent::SelectConfirm => self.handle_space(),
+            KeyEvent::Unselect | KeyEvent::Escape => self.clear_selection(),
+            KeyEvent::ModeMenu => {
+                self.modal = ActiveModal::ModeSelect;
+            }
+            KeyEvent::ToggleHelp => {
+                self.modal = ActiveModal::Help;
+            }
+            KeyEvent::FlipBoard => {
+                self.flipped = !self.flipped;
+                self.set_note("Board orientation flipped");
+            }
+            KeyEvent::Restart => {
+                self.reset_match(self.session.mode(), false);
+                self.set_note("Match restarted");
+            }
+            KeyEvent::TogglePause => self.toggle_ava_pause(),
+            KeyEvent::StepAgent => self.step_ava_once(),
+            KeyEvent::Slower => {
+                self.ava_delay_ms = (self.ava_delay_ms + AVA_DELAY_STEP_MS).min(MAX_AVA_DELAY_MS);
+                let mut note = InlineText::<96>::new();
+                let _ = write!(note, "AvA delay: {}ms", self.ava_delay_ms);
+                self.status_note = note;
+            }
+            KeyEvent::Faster => {
+                self.ava_delay_ms = self.ava_delay_ms.saturating_sub(AVA_DELAY_STEP_MS);
+                let mut note = InlineText::<96>::new();
+                let _ = write!(note, "AvA delay: {}ms", self.ava_delay_ms);
+                self.status_note = note;
+            }
+            KeyEvent::Enter | KeyEvent::Digit(_) | KeyEvent::Char(_) | KeyEvent::CtrlC => {}
+        }
+        true
+    }
+
+    fn toggle_ava_pause(&mut self) {
+        if self.session.mode() == GameMode::AvA {
+            self.ava_paused = !self.ava_paused;
+            if self.ava_paused {
+                self.set_note("AvA paused — press p to resume or n to step");
+            } else {
+                self.next_agent_at = Instant::now();
+                self.set_note("AvA resumed");
+            }
+        } else {
+            self.set_note("Pause applies to AvA mode (press m to switch mode)");
+        }
+    }
+
+    fn step_ava_once(&mut self) {
+        if self.session.mode() == GameMode::AvA {
+            self.ava_paused = true;
+            self.ava_step_pending = true;
+            self.next_agent_at = Instant::now();
+            self.set_note("Stepping one AvA ply...");
+        }
+    }
+
+    fn move_cursor(&mut self, dr_screen: i16, dc_screen: i16) {
+        let geom = self.session.game().board().geometry();
+        let (dr, dc) = if self.flipped {
+            (-dr_screen, -dc_screen)
+        } else {
+            (dr_screen, dc_screen)
+        };
+        let nr = (self.cursor.row as i16 + dr).clamp(0, geom.rows as i16 - 1) as u8;
+        let nc = (self.cursor.col as i16 + dc).clamp(0, geom.cols as i16 - 1) as u8;
+        self.cursor = Coord::new(nr, nc);
+    }
+
+    fn clear_selection(&mut self) {
+        if self.selected.take().is_some() {
+            self.legal_targets.clear();
+            self.set_note("Selection cleared");
+        }
+    }
+
+    fn handle_space(&mut self) {
+        if self.session.game().status().is_terminal() {
+            self.set_note("Match ended — press r to restart or m to switch mode");
+            return;
+        }
+        if !self.session.is_human_turn() {
+            self.set_note("Agent turn in progress — press m to switch mode or p to pause AvA");
+            return;
+        }
+
+        let geom = self.session.game().board().geometry();
+        if geom.topology == TopologyKind::Intersections {
+            let place = Action::Place { at: self.cursor };
+            if self.session.apply_action(place).is_ok() {
+                self.next_agent_at = Instant::now();
+                self.set_note("Placed stone");
+            } else {
+                self.set_note("Illegal placement at cursor");
+            }
+            return;
+        }
+
+        match self.selected {
+            None => self.select_at_cursor(geom.rows),
+            Some(from) => self.confirm_target(from, geom.rows),
+        }
+    }
+
+    fn select_at_cursor(&mut self, rows: u8) {
+        self.legal_targets.clear();
+        self.session
+            .game()
+            .legal_targets_from(self.cursor, &mut self.legal_targets);
+        let sq = format_coord(self.cursor, rows);
+        let mut note = InlineText::<96>::new();
+        if self.legal_targets.is_empty() {
+            let side_label = self
+                .session
+                .game()
+                .side_label(self.session.game().side_to_move());
+            let _ = write!(
+                note,
+                "No legal moves from {} ({} to move)",
+                sq.as_str(),
+                side_label
+            );
+        } else {
+            self.selected = Some(self.cursor);
+            let _ = write!(
+                note,
+                "Selected {} ({} legal) — hjkl + Space to act, u to unselect",
+                sq.as_str(),
+                self.legal_targets.len()
+            );
+        }
+        self.status_note = note;
+    }
+
+    fn confirm_target(&mut self, from: Coord, rows: u8) {
+        let to = self.cursor;
+        if to == from {
+            self.set_note("Move cursor to a highlighted target + Space, or u to unselect");
+            return;
+        }
+        let is_target = self
+            .legal_targets
+            .iter()
+            .any(|a| a.target_coord() == Some(to));
+        if !is_target {
+            let fsq = format_coord(from, rows);
+            let tsq = format_coord(to, rows);
+            let mut note = InlineText::<96>::new();
+            let _ = write!(
+                note,
+                "Illegal target {} for {} — press u to unselect",
+                tsq.as_str(),
+                fsq.as_str()
+            );
+            self.status_note = note;
+            return;
+        }
+
+        let promos = self.session.game().promotion_choices(from, to);
+        if !promos.is_empty() {
+            self.modal = ActiveModal::Promotion { from, to };
+            self.set_note("Choose promotion: 1/q Queen, 2/r Rook, 3/b Bishop, 4/n Knight");
+            return;
+        }
+
+        self.execute_human_action(Action::Move {
+            from,
+            to,
+            promotion: None,
+        });
+    }
+
+    fn execute_human_action(&mut self, action: Action) {
+        match self.session.apply_action(action) {
+            Ok(rec) => {
+                self.selected = None;
+                self.legal_targets.clear();
+                self.next_agent_at = Instant::now();
+                let mut note = InlineText::<96>::new();
+                let _ = write!(
+                    note,
+                    "{} played {}",
+                    self.session.game().side_label(rec.side),
+                    rec.notation.as_str()
+                );
+                self.status_note = note;
+            }
+            Err(_) => {
+                self.set_note("Action rejected as illegal");
+            }
+        }
+    }
+
+    fn handle_promotion_key(&mut self, from: Coord, to: Coord, key: KeyEvent) {
+        if matches!(key, KeyEvent::Unselect | KeyEvent::Escape) {
+            self.modal = ActiveModal::None;
+            self.set_note("Promotion cancelled");
+            return;
+        }
+        let choices = self.session.game().promotion_choices(from, to);
+        if let Some(choice) = pick_promotion(choices, key) {
+            self.modal = ActiveModal::None;
+            self.execute_human_action(Action::Move {
+                from,
+                to,
+                promotion: Some(choice.kind_id),
+            });
+        }
+    }
+
+    fn handle_mode_key(&mut self, key: KeyEvent) {
+        let chosen = match key {
+            KeyEvent::Digit(1) => Some(GameMode::HvH),
+            KeyEvent::Digit(2) => Some(GameMode::AvH {
+                human_side: Side::First,
+            }),
+            KeyEvent::Digit(3) => Some(GameMode::AvH {
+                human_side: Side::Second,
+            }),
+            KeyEvent::Digit(4) => Some(GameMode::AvA),
+            KeyEvent::Unselect | KeyEvent::Escape | KeyEvent::ModeMenu => {
+                self.modal = ActiveModal::None;
+                return;
+            }
+            _ => None,
+        };
+        if let Some(mode) = chosen {
+            self.modal = ActiveModal::None;
+            self.reset_match(mode, true);
+            let mut note = InlineText::<96>::new();
+            let _ = write!(note, "Switched to {}", mode.label());
+            self.status_note = note;
+        }
+    }
+}
+
+pub(crate) fn default_cursor(game: &dyn Game, flipped: bool) -> Coord {
+    let geom = game.board().geometry();
+    let mid_col = geom.cols / 2;
+    let row = if geom.rows >= 4 {
+        if flipped {
+            1
+        } else {
+            geom.rows - 2
+        }
+    } else {
+        geom.rows / 2
+    };
+    Coord::new(row, mid_col)
+}
+
+fn pick_promotion(choices: &[PromotionChoice], key: KeyEvent) -> Option<PromotionChoice> {
+    if let KeyEvent::Digit(d) = key {
+        let idx = d.saturating_sub(1) as usize;
+        return choices.get(idx).copied();
+    }
+    if key == KeyEvent::Enter || key == KeyEvent::SelectConfirm {
+        return choices.first().copied();
+    }
+    let ch = match key {
+        KeyEvent::Quit => Some('q'),
+        KeyEvent::Restart => Some('r'),
+        KeyEvent::Char(c) => Some(c),
+        KeyEvent::StepAgent => Some('n'),
+        _ => None,
+    }?;
+    choices.iter().copied().find(|c| c.key == ch)
+}
