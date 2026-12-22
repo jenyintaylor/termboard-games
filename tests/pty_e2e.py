@@ -277,8 +277,11 @@ def test_ava_autonomous_pause_step_and_cancel() -> None:
 
 
 def test_live_resize_and_small_viewport() -> None:
-    """Verify SIGWINCH live resizing across large, medium, tiny, and too-small viewports."""
-    sess = PtySession(["--mode", "hvh"], 100, 32)
+    """Verify SIGWINCH live resizing across xl, large, medium, small, minimum, and too-small."""
+    sess = PtySession(["--mode", "hvh"], 130, 42)
+    sess.wait_for("termchess | Chess | HvH")
+
+    sess.resize(100, 32)
     sess.wait_for("termchess | Chess | HvH")
 
     sess.resize(80, 24)
@@ -286,6 +289,10 @@ def test_live_resize_and_small_viewport() -> None:
 
     sess.resize(44, 14)
     sess.wait_for("termchess")
+
+    sess.resize(24, 12)
+    sess.wait_for("Chess | HvH")
+    sess.wait_for("e2: White Pawn")
 
     sess.resize(20, 9)
     sess.wait_for("Too small: 20x9")
@@ -315,6 +322,22 @@ def test_fail_closed_cli() -> None:
     )
     if no_tty.returncode == 0 or "TTY" not in no_tty.stderr:
         raise AssertionError(f"Expected fail-closed non-TTY error, got {no_tty}")
+
+    for flag in ("--nerd", "--unicode", "--ascii"):
+        snap = subprocess.run(
+            [BIN, "--mode", "hvh", flag, "--once", "--width", "80", "--height", "24"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if snap.returncode != 0 or "termchess" not in snap.stdout:
+            raise AssertionError(f"Expected {flag} --once success, got {snap}")
+        if flag == "--nerd" and "\uF0857" not in snap.stdout and "\uED62" not in snap.stdout:
+            raise AssertionError("Expected Nerd Font king glyph in --nerd output")
+        if flag == "--unicode" and "♔" not in snap.stdout:
+            raise AssertionError("Expected Unicode king glyph in --unicode output")
+        if flag == "--ascii" and "K" not in snap.stdout:
+            raise AssertionError("Expected ASCII king glyph in --ascii output")
 
     for flag, val in (("--width", "65535"), ("--width", "0"), ("--height", "999")):
         bad_dim = subprocess.run(

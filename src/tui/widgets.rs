@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use crate::core::{GameMode, InlineText, PromotionChoice, Side};
 
-use super::render::{format_coord, Layout, RenderView};
+use super::render::{format_coord, GlyphMode, Layout, RenderView};
 use super::surface::{Color, ScreenBuffer, Style};
 
 /// Theme-native highlight color for cursor and selection accents (ANSI yellow).
@@ -29,7 +29,7 @@ pub fn render_bottom_strip(
     let hint_y = h.saturating_sub(1);
     let status_y = h.saturating_sub(2);
     let moves_y = h.saturating_sub(3);
-    let align_x = if layout.board_w + 4 <= w {
+    let align_x = if w >= 32 && layout.board_w + 4 <= w {
         layout.board_x
     } else {
         1
@@ -61,10 +61,16 @@ fn render_recent_moves(buf: &mut ScreenBuffer, x: u16, y: u16, max_w: u16, view:
         if !slots.is_empty() {
             let _ = write!(line, "{}:", game.side_label(side));
             for slot in slots {
-                if view.ascii {
-                    let _ = write!(line, " {}x{}", slot.piece.ascii, slot.count);
-                } else {
-                    let _ = write!(line, " {}x{}", slot.piece.unicode, slot.count);
+                match view.glyphs {
+                    GlyphMode::Nerd => {
+                        let _ = write!(line, " {}x{}", slot.piece.nerd, slot.count);
+                    }
+                    GlyphMode::Unicode => {
+                        let _ = write!(line, " {}x{}", slot.piece.unicode, slot.count);
+                    }
+                    GlyphMode::Ascii => {
+                        let _ = write!(line, " {}x{}", slot.piece.ascii, slot.count);
+                    }
                 }
             }
             line.push_str("  ");
@@ -136,15 +142,27 @@ fn render_status_line(buf: &mut ScreenBuffer, x: u16, y: u16, max_w: u16, view: 
         Style::plain()
     } else {
         if let Some(pv) = game.board().piece_at_view(view.cursor) {
-            let _ = write!(
-                line,
-                "Cursor: {} ({} {})",
-                cur_sq.as_str(),
-                game.side_label(pv.side),
-                pv.name
-            );
-        } else {
+            if max_w >= 26 {
+                let _ = write!(
+                    line,
+                    "Cursor: {} ({} {})",
+                    cur_sq.as_str(),
+                    game.side_label(pv.side),
+                    pv.name
+                );
+            } else {
+                let _ = write!(
+                    line,
+                    "{}: {} {}",
+                    cur_sq.as_str(),
+                    game.side_label(pv.side),
+                    pv.name
+                );
+            }
+        } else if max_w >= 22 {
             let _ = write!(line, "Cursor: {} (empty)", cur_sq.as_str());
+        } else {
+            let _ = write!(line, "{}: empty", cur_sq.as_str());
         }
         Style::plain().with_fg(CURSOR_FG)
     };
@@ -203,7 +221,7 @@ pub fn render_promotion_modal(
     w: u16,
     h: u16,
     choices: &[PromotionChoice],
-    ascii: bool,
+    glyphs: GlyphMode,
 ) {
     let mw = 40u16.min(w.saturating_sub(2));
     let mh = (choices.len() as u16 + 5).min(h.saturating_sub(2));
@@ -212,17 +230,28 @@ pub fn render_promotion_modal(
     let bg = Style::plain();
     let border = bg.with_fg(WARN_FG);
     buf.fill_rect(x, y, mw, mh, ' ', bg);
-    buf.draw_box(x, y, mw, mh, "PROMOTE PIECE", border, border.bold(), ascii);
+    buf.draw_box(
+        x,
+        y,
+        mw,
+        mh,
+        "PROMOTE PIECE",
+        border,
+        border.bold(),
+        glyphs.is_ascii(),
+    );
 
     let mut line = InlineText::<48>::new();
     for (idx, choice) in choices.iter().enumerate() {
         line.clear();
-        let sym = if ascii {
-            let mut s = InlineText::<4>::new();
-            s.push_char(choice.ascii);
-            s
-        } else {
-            InlineText::from_str_trunc(choice.unicode)
+        let sym = match glyphs {
+            GlyphMode::Nerd => InlineText::from_str_trunc(choice.nerd),
+            GlyphMode::Unicode => InlineText::from_str_trunc(choice.unicode),
+            GlyphMode::Ascii => {
+                let mut s = InlineText::<4>::new();
+                s.push_char(choice.ascii);
+                s
+            }
         };
         let _ = write!(
             line,

@@ -46,7 +46,8 @@ termchess [OPTIONS]
   --tt-mb <1..64>        Fixed transposition table budget in MiB (default: 16)
   --ava-delay-ms <ms>    Delay between AvA moves in ms (default: 350)
   --fen <FEN>            Start from a validated custom FEN position
-  --ascii | --unicode    ASCII art board (default) or Unicode symbols
+  --nerd | --unicode | --ascii
+                         Piece sprites: Nerd Font (default), Unicode, or ASCII
   --flip                 Flip board orientation
   --once                 Render one ANSI snapshot to stdout and exit
   --width <1..=512>      Viewport width override for --once rendering
@@ -59,7 +60,7 @@ termchess [OPTIONS]
 - `src/core/` — Pure polymorphic traits and zero-allocation primitives: `Piece`, `PieceView`, `Board`, `GridBoard<P, MAX_CELLS>`, `TopologyKind` (`Cells` | `Intersections`), `ReserveSlot`, `Action` (`Move` | `Drop` | `Place` | `Pass` | `Resign`), `ActionList<MAX_GAME_ACTIONS>` (`640`), `Game`, `Player`, `HumanPlayer`, `MatchSession`.
 - `src/chess/` — Concrete `ChessPiece`, `ChessBoard`, `ChessGame` with full FIDE legality, incremental Zobrist hashing, SAN/UCI formatting, fail-closed FEN parsing, and exact Perft verification.
 - `src/engine/` — Bounded-memory `SearchEngine` and `ChessAgent` (fixed power-of-2 16-byte TT clamped to `1..=64` MiB, PeSTO tapered evaluation, iterative-deepening PVS, aspiration windows, quiescence with check evasions, null-move pruning, LMR, killer/history ordering, atomic cancellation).
-- `src/tui/` — Pure `core`-only terminal interface (zero `crate::chess` or `crate::engine` imports), pure-ASCII by default honoring the user's native ANSI-16 terminal palette (zero opaque slabs, zero right-half instruction sidebar), three responsive board tiers (`7x3` ASCII art chess set, `3x1` `+---+---+` classic grid, ultra-compact borderless board), POSIX `termios`/`ioctl`/`poll`/signal RAII guard with EOF hangup teardown, bounded double-buffered cell-diff `ScreenBuffer` (`<= 512x256`), single-flight lazy `AgentWorker`, and inline bottom reserve-slot / move-history display ready for Shogi hands and Go prisoners.
+- `src/tui/` — Pure `core`-only terminal interface (zero `crate::chess` or `crate::engine` imports), Nerd Font v3 piece sprites by default (outlined Font Awesome White, solid Material Design Black) with `--unicode` and `--ascii` fallbacks, native ANSI-16 palette (zero opaque slabs, zero right-half instruction sidebar), dynamic window-size-driven square scaling with live `SIGWINCH` resize and explicit minimum viewport (`24x12` for Chess), POSIX `termios`/`ioctl`/`poll`/signal RAII guard with EOF hangup teardown, bounded double-buffered cell-diff `ScreenBuffer` (`<= 512x256`), single-flight lazy `AgentWorker`, and inline bottom reserve-slot / move-history display ready for Shogi hands and Go prisoners.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ALGORITHMS.md](docs/ALGORITHMS.md) for full details.
 

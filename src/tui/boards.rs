@@ -1,79 +1,122 @@
-//! Responsive pure-ASCII board tier renderers (`7x3` art, `3x1` grid, and compact).
+//! Unified parametric board renderer supporting Nerd Font, Unicode, and ASCII glyphs.
 
 use std::fmt::Write as _;
 
-use crate::core::{Action, Coord, InlineText, PieceView, Side, TopologyKind};
+use crate::core::{Action, Coord, InlineText, PieceView, Side};
 
-use super::render::{Layout, RenderView};
-use super::surface::{ScreenBuffer, Style};
+use super::render::{GlyphMode, Layout, RenderView};
+use super::surface::{Color, ScreenBuffer, Style};
 use super::widgets::{ACCENT_FG, ALERT_FG, CURSOR_FG, GOOD_FG};
 
-/// Renders the tall `7x3` pure-ASCII chess set with subtle dot-lattice dark squares.
-pub fn render_art_board(buf: &mut ScreenBuffer, layout: &Layout, view: &RenderView<'_>) {
+const BLACK_PIECE_FG: Color = Color::Ansi(6);
+
+/// Renders any cell-based board dynamically scaled to `layout.cell_w x layout.cell_h`.
+pub fn render_cell_board(buf: &mut ScreenBuffer, layout: &Layout, view: &RenderView<'_>) {
     let board = view.game.board();
     let geom = board.geometry();
     let rows = geom.rows as u16;
     let cols = geom.cols as u16;
-    let grid_x = layout.board_x + 4;
-    let grid_y = layout.board_y + 1;
-    let frame_w = cols * 7 + 2;
-    let frame_h = rows * 3 + 2;
+    let cw = layout.cell_w;
+    let ch = layout.cell_h;
+    let stride_x = if layout.grid_lines { cw + 1 } else { cw };
+    let stride_y = if layout.grid_lines { ch + 1 } else { ch };
+    let origin_x = layout.board_x + if layout.framed { 4 } else { 3 };
+    let origin_y = layout.board_y + if layout.framed { 1 } else { 0 };
+    let border_style = Style::plain().dim();
+    let ascii = view.glyphs.is_ascii();
 
-    buf.draw_box(
-        grid_x - 1,
-        layout.board_y,
-        frame_w,
-        frame_h,
-        "",
-        Style::plain().dim(),
-        Style::plain(),
-        view.ascii,
-    );
+    if layout.grid_lines {
+        draw_grid_frame(
+            buf,
+            origin_x - 1,
+            layout.board_y,
+            rows,
+            cols,
+            cw,
+            ch,
+            border_style,
+            ascii,
+        );
+    } else if layout.framed {
+        let fw = cols * cw + 2;
+        let fh = rows * ch + 2;
+        buf.draw_box(
+            origin_x - 1,
+            layout.board_y,
+            fw,
+            fh,
+            "",
+            border_style,
+            Style::plain(),
+            ascii,
+        );
+    }
 
     let last_act = view.game.last_action();
     let check_sq = view.game.in_check_coord();
+    let center_dx = glyph_offset_x(cw);
+    let center_dy = ch / 2;
 
     for disp_r in 0..rows {
         let board_r = map_axis(disp_r, rows, view.flipped);
-        let sq_y = grid_y + disp_r * 3;
+        let sq_y = origin_y + disp_r * stride_y;
         let mut rtxt = InlineText::<4>::new();
         let _ = write!(rtxt, "{:>2}", rows - board_r);
         buf.write_str(
             layout.board_x,
-            sq_y + 1,
+            sq_y + center_dy,
             2,
             rtxt.as_str(),
-            Style::plain().dim(),
+            border_style,
         );
 
         for disp_c in 0..cols {
             let board_c = map_axis(disp_c, cols, view.flipped);
             let coord = Coord::new(board_r as u8, board_c as u8);
-            let sq_x = grid_x + disp_c * 7;
-            render_art_square(buf, view, coord, sq_x, sq_y, last_act, check_sq);
+            let sq_x = origin_x + disp_c * stride_x;
+            render_square(
+                buf,
+                view,
+                coord,
+                sq_x,
+                sq_y,
+                cw,
+                ch,
+                center_dx,
+                center_dy,
+                last_act,
+                check_sq,
+                layout.framed,
+            );
         }
     }
 
     for disp_c in 0..cols {
         let board_c = map_axis(disp_c, cols, view.flipped);
-        let ch = (b'a' + (board_c as u8 % 26)) as char;
+        let ch_lbl = (b'a' + (board_c as u8 % 26)) as char;
         buf.put(
-            grid_x + disp_c * 7 + 3,
+            origin_x + disp_c * stride_x + center_dx,
             layout.file_y,
-            ch,
-            Style::plain().dim(),
+            ch_lbl,
+            border_style,
         );
     }
 }
 
-fn render_art_square(
+#[allow(clippy::too_many_arguments)]
+fn render_square(
     buf: &mut ScreenBuffer,
     view: &RenderView<'_>,
     coord: Coord,
     sq_x: u16,
     sq_y: u16,
+    cw: u16,
+    ch: u16,
+    center_dx: u16,
+    center_dy: u16,
     last_act: Option<Action>,
     check_sq: Option<Coord>,
+    framed: bool,
 ) {
     let is_light = (coord.row + coord.col).is_multiple_of(2);
     let is_cursor = coord == view.cursor;
@@ -86,244 +129,272 @@ fn render_art_square(
     let is_last = last_act
         .is_some_and(|a| a.origin_coord() == Some(coord) || a.target_coord() == Some(coord));
     let piece = view.game.board().piece_at_view(coord);
+    let ascii = view.glyphs.is_ascii();
+    let dot_ch = if ascii { '.' } else { '·' };
 
-    if !is_light && piece.is_none() {
-        let dot = Style::plain().dim();
-        buf.write_str(sq_x + 1, sq_y, 5, ". . .", dot);
-        buf.write_str(sq_x + 1, sq_y + 1, 5, " . . ", dot);
-        buf.write_str(sq_x + 1, sq_y + 2, 5, ". . .", dot);
+    if !is_light && piece.is_none() && framed {
+        draw_dark_lattice(buf, sq_x, sq_y, cw, ch, center_dx, center_dy, dot_ch);
     }
 
     if let Some(pv) = piece {
-        let pstyle = piece_style(pv, is_check, is_selected);
-        if let Some(art) = pv.ascii_art {
-            let row_style = if is_selected {
-                pstyle.reverse()
-            } else {
-                pstyle
-            };
-            for (dy, line) in art.iter().enumerate() {
-                buf.write_str(sq_x + 1, sq_y + dy as u16, 5, line, row_style);
+        let glyph = display_glyph(pv, view.glyphs);
+        let mut pstyle = piece_style(pv, view.glyphs, is_check, is_selected);
+        if cw < 3 {
+            if is_cursor {
+                pstyle = pstyle.with_fg(CURSOR_FG).bold().reverse();
+            } else if is_selected {
+                pstyle = pstyle.with_fg(GOOD_FG).bold().reverse();
             }
-        } else {
-            let glyph = display_glyph(pv, view.ascii);
-            buf.put(sq_x + 3, sq_y + 1, glyph, pstyle);
         }
+        buf.put(sq_x + center_dx, sq_y + center_dy, glyph, pstyle);
     } else if is_target {
-        let dot = if view.ascii { '*' } else { '●' };
-        buf.put(
-            sq_x + 3,
-            sq_y + 1,
-            dot,
-            Style::plain().with_fg(GOOD_FG).bold(),
-        );
+        let marker = if ascii { '*' } else { '●' };
+        let mut tstyle = Style::plain().with_fg(GOOD_FG).bold();
+        if cw < 3 && is_cursor {
+            tstyle = tstyle.reverse();
+        }
+        buf.put(sq_x + center_dx, sq_y + center_dy, marker, tstyle);
+    } else if !framed {
+        let fill = if is_light { '.' } else { ':' };
+        let mut st = Style::plain().dim();
+        if is_cursor {
+            st = st.with_fg(CURSOR_FG).bold().reverse();
+        } else if is_selected {
+            st = st.with_fg(GOOD_FG).bold().reverse();
+        }
+        buf.put(sq_x + center_dx, sq_y + center_dy, fill, st);
     }
 
-    if is_check {
-        draw_corners(
+    if cw >= 3 {
+        draw_square_markers(
             buf,
             sq_x,
             sq_y,
-            7,
-            3,
-            '!',
-            Style::plain().with_fg(ALERT_FG).bold(),
+            cw,
+            ch,
+            center_dy,
+            is_cursor,
+            is_selected,
+            is_check,
+            is_target && piece.is_some(),
+            is_last,
+            ascii,
         );
-    } else if is_selected {
-        let st = Style::plain().with_fg(ACCENT_FG).bold();
-        for dy in 0..3 {
-            buf.put(sq_x, sq_y + dy, '[', st);
-            buf.put(sq_x + 6, sq_y + dy, ']', st);
+    }
+}
+
+/// Renders an intersection-based board (Go) scaled cleanly to `layout.cell_w x layout.cell_h`.
+pub fn render_intersection_board(buf: &mut ScreenBuffer, layout: &Layout, view: &RenderView<'_>) {
+    let board = view.game.board();
+    let geom = board.geometry();
+    let rows = geom.rows as u16;
+    let cols = geom.cols as u16;
+    let cw = layout.cell_w;
+    let ch = layout.cell_h;
+    let check_sq = view.game.in_check_coord();
+    let line_style = Style::plain().dim();
+    let ascii = view.glyphs.is_ascii();
+    let horiz = if ascii { '-' } else { '─' };
+    let vert = if ascii { '|' } else { '│' };
+    let cross = if ascii { '+' } else { '┼' };
+
+    for disp_r in 0..rows {
+        let board_r = map_axis(disp_r, rows, view.flipped);
+        let ry = layout.board_y + disp_r * ch;
+        let mut rtxt = InlineText::<4>::new();
+        let _ = write!(rtxt, "{:>2}", rows - board_r);
+        buf.write_str(layout.board_x, ry, 2, rtxt.as_str(), line_style);
+
+        for disp_c in 0..cols {
+            let board_c = map_axis(disp_c, cols, view.flipped);
+            let coord = Coord::new(board_r as u8, board_c as u8);
+            let cx = layout.board_x + 3 + disp_c * cw;
+            if disp_c + 1 < cols {
+                for dx in 1..cw {
+                    buf.put(cx + dx, ry, horiz, line_style);
+                }
+            }
+            if disp_r + 1 < rows {
+                for dy in 1..ch {
+                    buf.put(cx, ry + dy, vert, line_style);
+                }
+            }
+            let is_cursor = coord == view.cursor;
+            let is_selected = view.selected == Some(coord);
+            let is_check = check_sq == Some(coord);
+            let piece = board.piece_at_view(coord);
+            let (glyph, mut st) = if let Some(pv) = piece {
+                (
+                    display_glyph(pv, view.glyphs),
+                    piece_style(pv, view.glyphs, is_check, is_selected),
+                )
+            } else {
+                (cross, line_style)
+            };
+            if is_cursor {
+                st = st.with_fg(CURSOR_FG).bold().reverse();
+            } else if is_selected {
+                st = st.with_fg(GOOD_FG).bold().reverse();
+            }
+            buf.put(cx, ry, glyph, st);
         }
-    } else if is_target && piece.is_some() {
-        draw_corners(
-            buf,
-            sq_x,
-            sq_y,
-            7,
-            3,
-            'x',
-            Style::plain().with_fg(ALERT_FG).bold(),
+    }
+
+    for disp_c in 0..cols {
+        let board_c = map_axis(disp_c, cols, view.flipped);
+        let ch_lbl = (b'a' + (board_c as u8 % 26)) as char;
+        buf.put(
+            layout.board_x + 3 + disp_c * cw,
+            layout.file_y,
+            ch_lbl,
+            line_style,
         );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_grid_frame(
+    buf: &mut ScreenBuffer,
+    x: u16,
+    y: u16,
+    rows: u16,
+    cols: u16,
+    cw: u16,
+    ch: u16,
+    style: Style,
+    ascii: bool,
+) {
+    let (tl, tm, tr, ml, mm, mr, bl, bm, br, hz, vt) = if ascii {
+        ('+', '+', '+', '+', '+', '+', '+', '+', '+', '-', '|')
+    } else {
+        ('┌', '┬', '┐', '├', '┼', '┤', '└', '┴', '┘', '─', '│')
+    };
+    let stride_x = cw + 1;
+    let stride_y = ch + 1;
+    let right_x = x + cols * stride_x;
+
+    for r in 0..=rows {
+        let ry = y + r * stride_y;
+        let (l, m, rt) = if r == 0 {
+            (tl, tm, tr)
+        } else if r == rows {
+            (bl, bm, br)
+        } else {
+            (ml, mm, mr)
+        };
+        for c in 0..cols {
+            let cx = x + c * stride_x;
+            buf.put(cx, ry, if c == 0 { l } else { m }, style);
+            for dx in 1..=cw {
+                buf.put(cx + dx, ry, hz, style);
+            }
+        }
+        buf.put(right_x, ry, rt, style);
+    }
+
+    for r in 0..rows {
+        for dy in 1..=ch {
+            let vy = y + r * stride_y + dy;
+            for c in 0..=cols {
+                buf.put(x + c * stride_x, vy, vt, style);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_dark_lattice(
+    buf: &mut ScreenBuffer,
+    sq_x: u16,
+    sq_y: u16,
+    cw: u16,
+    ch: u16,
+    center_dx: u16,
+    center_dy: u16,
+    dot_ch: char,
+) {
+    let dim = Style::plain().dim();
+    if ch == 1 {
+        buf.put(sq_x + center_dx, sq_y + center_dy, dot_ch, dim);
+        return;
+    }
+    let lo = u16::from(cw >= 5);
+    let hi = cw.saturating_sub(lo);
+    for dy in 0..ch {
+        for dx in lo..hi {
+            if (dx + dy).is_multiple_of(2) {
+                buf.put(sq_x + dx, sq_y + dy, dot_ch, dim);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_square_markers(
+    buf: &mut ScreenBuffer,
+    sq_x: u16,
+    sq_y: u16,
+    cw: u16,
+    ch: u16,
+    center_dy: u16,
+    is_cursor: bool,
+    is_selected: bool,
+    is_check: bool,
+    is_capture: bool,
+    is_last: bool,
+    ascii: bool,
+) {
+    let last_ch = if ascii { '.' } else { '·' };
+    if is_check {
+        let st = Style::plain().with_fg(ALERT_FG).bold();
+        if ch == 1 {
+            buf.put(sq_x, sq_y, '!', st);
+            buf.put(sq_x + cw - 1, sq_y, '!', st);
+        } else {
+            draw_corners(buf, sq_x, sq_y, cw, ch, '!', st);
+        }
+    } else if is_selected {
+        let st = Style::plain().with_fg(GOOD_FG).bold();
+        for dy in 0..ch {
+            buf.put(sq_x, sq_y + dy, '[', st);
+            buf.put(sq_x + cw - 1, sq_y + dy, ']', st);
+        }
+    } else if is_capture {
+        let st = Style::plain().with_fg(ALERT_FG).bold();
+        if ch == 1 {
+            buf.put(sq_x, sq_y, '>', st);
+            buf.put(sq_x + cw - 1, sq_y, '<', st);
+        } else {
+            draw_corners(buf, sq_x, sq_y, cw, ch, 'x', st);
+        }
     } else if is_last && !is_cursor {
-        draw_corners(
-            buf,
-            sq_x,
-            sq_y,
-            7,
-            3,
-            '.',
-            Style::plain().with_fg(ACCENT_FG),
-        );
+        let st = Style::plain().with_fg(ACCENT_FG);
+        if ch == 1 {
+            buf.put(sq_x, sq_y, '(', st.dim());
+            buf.put(sq_x + cw - 1, sq_y, ')', st.dim());
+        } else {
+            draw_corners(buf, sq_x, sq_y, cw, ch, last_ch, st);
+        }
     }
 
     if is_cursor {
         let cs = Style::plain().with_fg(CURSOR_FG).bold();
-        draw_corners(buf, sq_x, sq_y, 7, 3, '+', cs);
-        buf.put(sq_x, sq_y + 1, '[', cs);
-        buf.put(sq_x + 6, sq_y + 1, ']', cs);
+        if ch >= 3 {
+            draw_corners(buf, sq_x, sq_y, cw, ch, '+', cs);
+        }
+        buf.put(sq_x, sq_y + center_dy, '[', cs);
+        buf.put(sq_x + cw - 1, sq_y + center_dy, ']', cs);
     }
 }
 
-/// Renders the classic `3x1` bordered `+---+---+` pure-ASCII board.
-pub fn render_grid_board(buf: &mut ScreenBuffer, layout: &Layout, view: &RenderView<'_>) {
-    let board = view.game.board();
-    let geom = board.geometry();
-    let rows = geom.rows as u16;
-    let cols = geom.cols as u16;
-    let grid_x = layout.board_x + 3;
-    let last_act = view.game.last_action();
-    let check_sq = view.game.in_check_coord();
-    let border = Style::plain().dim();
-
-    for disp_r in 0..=rows {
-        let by = layout.board_y + disp_r * 2;
-        for disp_c in 0..cols {
-            buf.write_str(grid_x + disp_c * 4, by, 4, "+---", border);
-        }
-        buf.put(grid_x + cols * 4, by, '+', border);
-    }
-
-    for disp_r in 0..rows {
-        let board_r = map_axis(disp_r, rows, view.flipped);
-        let ry = layout.board_y + disp_r * 2 + 1;
-        let mut rtxt = InlineText::<4>::new();
-        let _ = write!(rtxt, "{:>2}", rows - board_r);
-        buf.write_str(layout.board_x, ry, 2, rtxt.as_str(), border);
-
-        for disp_c in 0..cols {
-            let board_c = map_axis(disp_c, cols, view.flipped);
-            let coord = Coord::new(board_r as u8, board_c as u8);
-            let cx = grid_x + disp_c * 4;
-            buf.put(cx, ry, '|', border);
-            render_cell_3x1(buf, view, coord, cx + 1, ry, last_act, check_sq);
-        }
-        buf.put(grid_x + cols * 4, ry, '|', border);
-    }
-
-    for disp_c in 0..cols {
-        let board_c = map_axis(disp_c, cols, view.flipped);
-        let ch = (b'a' + (board_c as u8 % 26)) as char;
-        buf.put(grid_x + disp_c * 4 + 2, layout.file_y, ch, border);
-    }
-}
-
-fn render_cell_3x1(
-    buf: &mut ScreenBuffer,
-    view: &RenderView<'_>,
-    coord: Coord,
-    x: u16,
-    y: u16,
-    last_act: Option<Action>,
-    check_sq: Option<Coord>,
-) {
-    let is_light = (coord.row + coord.col).is_multiple_of(2);
-    let is_cursor = coord == view.cursor;
-    let is_selected = view.selected == Some(coord);
-    let is_check = check_sq == Some(coord);
-    let is_target = view
-        .legal_targets
-        .iter()
-        .any(|a| a.target_coord() == Some(coord));
-    let is_last = last_act
-        .is_some_and(|a| a.origin_coord() == Some(coord) || a.target_coord() == Some(coord));
-    let piece = view.game.board().piece_at_view(coord);
-
-    let (ch, fg_style) = if let Some(pv) = piece {
-        (
-            display_glyph(pv, view.ascii),
-            piece_style(pv, is_check, is_selected),
-        )
-    } else if is_target {
-        ('*', Style::plain().with_fg(GOOD_FG).bold())
-    } else if !is_light {
-        ('.', Style::plain().dim())
+#[inline]
+const fn glyph_offset_x(cw: u16) -> u16 {
+    if cw >= 4 && cw.is_multiple_of(2) {
+        (cw / 2).saturating_sub(1)
+    } else if cw >= 3 {
+        cw / 2
     } else {
-        (' ', Style::plain())
-    };
-
-    let (l, r, edge_style) = if is_cursor {
-        ('[', ']', Style::plain().with_fg(CURSOR_FG).bold())
-    } else if is_selected {
-        ('[', ']', Style::plain().with_fg(ACCENT_FG).bold().reverse())
-    } else if is_check {
-        ('!', '!', Style::plain().with_fg(ALERT_FG).bold())
-    } else if is_target && piece.is_some() {
-        ('>', '<', Style::plain().with_fg(ALERT_FG).bold())
-    } else if is_last {
-        ('(', ')', Style::plain().with_fg(ACCENT_FG).dim())
-    } else {
-        (' ', ' ', Style::plain())
-    };
-
-    let center_style = if is_selected {
-        fg_style.reverse()
-    } else {
-        fg_style
-    };
-    buf.put(x, y, l, edge_style);
-    buf.put(x + 1, y, ch, center_style);
-    buf.put(x + 2, y, r, edge_style);
-}
-
-/// Renders the ultra-compact borderless classic ASCII board for small viewports.
-pub fn render_compact_board(buf: &mut ScreenBuffer, layout: &Layout, view: &RenderView<'_>) {
-    let board = view.game.board();
-    let geom = board.geometry();
-    let rows = geom.rows as u16;
-    let cols = geom.cols as u16;
-    let is_intersections = geom.topology == TopologyKind::Intersections;
-    let check_sq = view.game.in_check_coord();
-    let dim = Style::plain().dim();
-
-    for disp_r in 0..rows {
-        let board_r = map_axis(disp_r, rows, view.flipped);
-        let ry = layout.board_y + disp_r;
-        let mut rtxt = InlineText::<4>::new();
-        let _ = write!(rtxt, "{:>2}", rows - board_r);
-        buf.write_str(layout.board_x, ry, 2, rtxt.as_str(), dim);
-
-        for disp_c in 0..cols {
-            let board_c = map_axis(disp_c, cols, view.flipped);
-            let coord = Coord::new(board_r as u8, board_c as u8);
-            let is_light = (coord.row + coord.col).is_multiple_of(2);
-            let is_cursor = coord == view.cursor;
-            let is_selected = view.selected == Some(coord);
-            let is_check = check_sq == Some(coord);
-            let is_target = view
-                .legal_targets
-                .iter()
-                .any(|a| a.target_coord() == Some(coord));
-            let piece = board.piece_at_view(coord);
-
-            let (ch, mut st) = if let Some(pv) = piece {
-                (
-                    display_glyph(pv, view.ascii),
-                    piece_style(pv, is_check, is_selected),
-                )
-            } else if is_target {
-                ('*', Style::plain().with_fg(GOOD_FG).bold())
-            } else if is_intersections {
-                ('+', dim)
-            } else if is_light {
-                ('.', dim)
-            } else {
-                (':', dim)
-            };
-
-            if is_cursor {
-                st = st.with_fg(CURSOR_FG).bold().reverse();
-            } else if is_selected {
-                st = st.with_fg(ACCENT_FG).bold().reverse();
-            }
-            buf.put(layout.board_x + 3 + disp_c * 2, ry, ch, st);
-        }
-    }
-
-    for disp_c in 0..cols {
-        let board_c = map_axis(disp_c, cols, view.flipped);
-        let ch = (b'a' + (board_c as u8 % 26)) as char;
-        buf.put(layout.board_x + 3 + disp_c * 2, layout.file_y, ch, dim);
+        0
     }
 }
 
@@ -337,11 +408,11 @@ const fn map_axis(display: u16, len: u16, flipped: bool) -> u16 {
 }
 
 #[inline]
-fn display_glyph(pv: PieceView, ascii: bool) -> char {
-    if ascii {
-        pv.ascii
-    } else {
-        pv.unicode.chars().next().unwrap_or(pv.ascii)
+fn display_glyph(pv: PieceView, glyphs: GlyphMode) -> char {
+    match glyphs {
+        GlyphMode::Nerd => pv.nerd.chars().next().unwrap_or(pv.ascii),
+        GlyphMode::Unicode => pv.unicode.chars().next().unwrap_or(pv.ascii),
+        GlyphMode::Ascii => pv.ascii,
     }
 }
 
@@ -352,15 +423,16 @@ fn draw_corners(buf: &mut ScreenBuffer, x: u16, y: u16, w: u16, h: u16, ch: char
     buf.put(x + w - 1, y + h - 1, ch, style);
 }
 
-fn piece_style(pv: PieceView, is_check: bool, is_selected: bool) -> Style {
+fn piece_style(pv: PieceView, glyphs: GlyphMode, is_check: bool, is_selected: bool) -> Style {
     if is_check {
         return Style::plain().with_fg(ALERT_FG).bold();
     }
     if is_selected {
-        return Style::plain().with_fg(ACCENT_FG).bold();
+        return Style::plain().with_fg(GOOD_FG).bold().reverse();
     }
-    match pv.side {
-        Side::First => Style::plain().bold(),
-        Side::Second => Style::plain(),
+    match (glyphs, pv.side) {
+        (_, Side::First) => Style::plain().bold(),
+        (GlyphMode::Nerd, Side::Second) => Style::plain().with_fg(BLACK_PIECE_FG),
+        (_, Side::Second) => Style::plain(),
     }
 }

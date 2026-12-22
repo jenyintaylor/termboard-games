@@ -103,6 +103,7 @@ pub const PROMOTION_CHOICES: [PromotionChoice; 4] = [
         kind_id: ChessPieceKind::Queen as u8,
         key: 'q',
         label: "Queen",
+        nerd: "\u{ED65}",
         unicode: "♕",
         ascii: 'Q',
     },
@@ -110,6 +111,7 @@ pub const PROMOTION_CHOICES: [PromotionChoice; 4] = [
         kind_id: ChessPieceKind::Rook as u8,
         key: 'r',
         label: "Rook",
+        nerd: "\u{ED66}",
         unicode: "♖",
         ascii: 'R',
     },
@@ -117,6 +119,7 @@ pub const PROMOTION_CHOICES: [PromotionChoice; 4] = [
         kind_id: ChessPieceKind::Bishop as u8,
         key: 'b',
         label: "Bishop",
+        nerd: "\u{ED60}",
         unicode: "♗",
         ascii: 'B',
     },
@@ -124,6 +127,7 @@ pub const PROMOTION_CHOICES: [PromotionChoice; 4] = [
         kind_id: ChessPieceKind::Knight as u8,
         key: 'n',
         label: "Knight",
+        nerd: "\u{ED63}",
         unicode: "♘",
         ascii: 'N',
     },
@@ -213,6 +217,24 @@ impl Piece for ChessPiece {
     }
 
     #[inline]
+    fn symbol_nerd(&self) -> &'static str {
+        match (self.side, self.kind) {
+            (Side::First, ChessPieceKind::Pawn) => "\u{ED64}",
+            (Side::First, ChessPieceKind::Knight) => "\u{ED63}",
+            (Side::First, ChessPieceKind::Bishop) => "\u{ED60}",
+            (Side::First, ChessPieceKind::Rook) => "\u{ED66}",
+            (Side::First, ChessPieceKind::Queen) => "\u{ED65}",
+            (Side::First, ChessPieceKind::King) => "\u{ED62}",
+            (Side::Second, ChessPieceKind::Pawn) => "\u{F0859}",
+            (Side::Second, ChessPieceKind::Knight) => "\u{F0858}",
+            (Side::Second, ChessPieceKind::Bishop) => "\u{F085C}",
+            (Side::Second, ChessPieceKind::Rook) => "\u{F085B}",
+            (Side::Second, ChessPieceKind::Queen) => "\u{F085A}",
+            (Side::Second, ChessPieceKind::King) => "\u{F0857}",
+        }
+    }
+
+    #[inline]
     fn symbol_unicode(&self) -> &'static str {
         match (self.side, self.kind) {
             (Side::First, ChessPieceKind::Pawn) => "♙",
@@ -233,25 +255,6 @@ impl Piece for ChessPiece {
     #[inline]
     fn symbol_ascii(&self) -> char {
         self.to_fen_char()
-    }
-
-    #[inline]
-    fn ascii_art(&self) -> Option<[&'static str; 3]> {
-        let rows = match (self.side, self.kind) {
-            (Side::First, ChessPieceKind::Pawn) => ["     ", " (P) ", " === "],
-            (Side::First, ChessPieceKind::Knight) => [" /\\_ ", " /N> ", "/===\\"],
-            (Side::First, ChessPieceKind::Bishop) => [" /^\\ ", " (B) ", "/===\\"],
-            (Side::First, ChessPieceKind::Rook) => ["|_|_|", " |R| ", "|===|"],
-            (Side::First, ChessPieceKind::Queen) => [" \\^/ ", " (Q) ", "/===\\"],
-            (Side::First, ChessPieceKind::King) => ["  +  ", " (K) ", "/===\\"],
-            (Side::Second, ChessPieceKind::Pawn) => ["     ", " (p) ", " ### "],
-            (Side::Second, ChessPieceKind::Knight) => [" /\\_ ", " /#n>", "/###\\"],
-            (Side::Second, ChessPieceKind::Bishop) => [" /^\\ ", "(#b#)", "/###\\"],
-            (Side::Second, ChessPieceKind::Rook) => ["|#|#|", "|#r#|", "|###|"],
-            (Side::Second, ChessPieceKind::Queen) => [" \\^/ ", "(#q#)", "/###\\"],
-            (Side::Second, ChessPieceKind::King) => ["  +  ", "(#k#)", "/###\\"],
-        };
-        Some(rows)
     }
 
     #[inline]

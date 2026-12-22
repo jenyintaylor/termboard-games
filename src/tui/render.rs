@@ -1,4 +1,4 @@
-//! Pure-ASCII polymorphic terminal layout and header renderer honoring the native palette.
+//! Responsive Nerd-Font-first polymorphic terminal layout and header renderer.
 
 use std::fmt::Write as _;
 
@@ -7,12 +7,32 @@ use crate::core::{
     TopologyKind, MAX_GAME_ACTIONS,
 };
 
-use super::boards::{render_art_board, render_compact_board, render_grid_board};
+use super::boards::{render_cell_board, render_intersection_board};
 use super::surface::{Color, ScreenBuffer, Style};
 use super::widgets::{
     render_bottom_strip, render_help_modal, render_mode_modal, render_promotion_modal, ACCENT_FG,
     ALERT_FG, GOOD_FG, WARN_FG,
 };
+
+/// Piece and chrome glyph palette used by the terminal renderer.
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
+pub enum GlyphMode {
+    /// Nerd Font v3 chess glyphs (outlined Font Awesome White, solid Material Design Black).
+    #[default]
+    Nerd,
+    /// Standard Unicode symbols and box-drawing chrome.
+    Unicode,
+    /// Pure 7-bit ASCII glyphs and borders.
+    Ascii,
+}
+
+impl GlyphMode {
+    /// Returns true when borders and markers should stay strictly 7-bit ASCII.
+    #[inline]
+    pub const fn is_ascii(self) -> bool {
+        matches!(self, Self::Ascii)
+    }
+}
 
 /// Active modal dialog displayed over the terminal surface.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
@@ -45,8 +65,8 @@ pub struct RenderView<'a> {
     pub legal_targets: &'a ActionList<MAX_GAME_ACTIONS>,
     /// Whether the board perspective is flipped (Second side at bottom).
     pub flipped: bool,
-    /// Whether pure-ASCII rendering is enabled.
-    pub ascii: bool,
+    /// Active glyph rendering mode (Nerd Font, Unicode, or ASCII).
+    pub glyphs: GlyphMode,
     /// Whether an agent search is actively running.
     pub agent_thinking: bool,
     /// Whether `AvA` autonomous stepping is paused.
@@ -61,17 +81,9 @@ pub struct RenderView<'a> {
     pub modal: RenderModal<'a>,
 }
 
+/// Computed dynamic board geometry for the active terminal viewport.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
-enum BoardTier {
-    Art,
-    Grid,
-    Compact,
-}
-
-/// Computed board bounding coordinates for the active terminal viewport.
-#[derive(Copy, Clone)]
 pub struct Layout {
-    tier: BoardTier,
     /// Left column of the rank label gutter.
     pub board_x: u16,
     /// Top row of the board body or border.
@@ -80,12 +92,32 @@ pub struct Layout {
     pub board_w: u16,
     /// Row index containing file coordinate labels.
     pub file_y: u16,
+    /// Width of each square interior in terminal columns.
+    pub cell_w: u16,
+    /// Height of each square interior in terminal rows.
+    pub cell_h: u16,
+    /// Whether an outer frame border wraps the board.
+    pub framed: bool,
+    /// Whether inner horizontal and vertical dividers separate every square.
+    pub grid_lines: bool,
 }
 
-/// Returns true if `(w, h)` can display a board of `(rows, cols)` cleanly.
+/// Returns true if `(w, h)` meets or exceeds the minimum viewport for `(rows, cols)`.
 #[inline]
 pub fn viewport_fits(w: u16, h: u16, rows: u8, cols: u8) -> bool {
     compute_layout(w, h, rows as u16, cols as u16, false).is_some()
+}
+
+/// Returns the computed `Layout` for `(w, h)` or `None` when below minimum dimensions.
+#[inline]
+pub fn compute_layout_for(
+    w: u16,
+    h: u16,
+    rows: u8,
+    cols: u8,
+    is_intersections: bool,
+) -> Option<Layout> {
+    compute_layout(w, h, rows as u16, cols as u16, is_intersections)
 }
 
 /// Renders the entire interface into `buf` without performing heap allocations.
@@ -103,10 +135,10 @@ pub fn render_ui(buf: &mut ScreenBuffer, view: &RenderView<'_>) {
     };
 
     render_header(buf, w, view);
-    match layout.tier {
-        BoardTier::Art => render_art_board(buf, &layout, view),
-        BoardTier::Grid => render_grid_board(buf, &layout, view),
-        BoardTier::Compact => render_compact_board(buf, &layout, view),
+    if is_intersections {
+        render_intersection_board(buf, &layout, view);
+    } else {
+        render_cell_board(buf, &layout, view);
     }
     render_bottom_strip(buf, w, h, &layout, view);
 
@@ -114,65 +146,124 @@ pub fn render_ui(buf: &mut ScreenBuffer, view: &RenderView<'_>) {
     let second_lbl = view.game.side_label(Side::Second);
     match view.modal {
         RenderModal::None => {}
-        RenderModal::Promotion(choices) => render_promotion_modal(buf, w, h, choices, view.ascii),
+        RenderModal::Promotion(choices) => render_promotion_modal(buf, w, h, choices, view.glyphs),
         RenderModal::ModeSelect => {
-            render_mode_modal(buf, w, h, view.mode, first_lbl, second_lbl, view.ascii);
+            render_mode_modal(
+                buf,
+                w,
+                h,
+                view.mode,
+                first_lbl,
+                second_lbl,
+                view.glyphs.is_ascii(),
+            );
         }
-        RenderModal::Help => render_help_modal(buf, w, h, view.ascii),
+        RenderModal::Help => render_help_modal(buf, w, h, view.glyphs.is_ascii()),
     }
 }
 
 fn min_viewport_for(rows: u16, cols: u16) -> (u16, u16) {
     let min_w = (3 + cols.saturating_mul(2) + 2).max(24);
-    let min_h = (2 + rows + 3).max(12);
+    let min_h = (1 + rows + 1 + 2).max(12);
     (min_w, min_h)
 }
 
 fn compute_layout(w: u16, h: u16, rows: u16, cols: u16, is_intersections: bool) -> Option<Layout> {
-    if !is_intersections && cols <= 10 {
-        let art_w = 3 + 2 + cols * 7;
-        let art_h = 2 + rows * 3 + 1;
-        let top_pad = if art_h + 5 <= h { 2 } else { 1 };
-        if art_w + 2 <= w && top_pad + art_h + 3 <= h {
-            return Some(Layout {
-                tier: BoardTier::Art,
-                board_x: w.saturating_sub(art_w) / 2,
-                board_y: top_pad,
-                board_w: art_w,
-                file_y: top_pad + 2 + rows * 3,
-            });
-        }
-    }
-
-    if cols <= 13 {
-        let grid_w = 3 + 1 + cols * 4;
-        let grid_h = 1 + rows * 2 + 1;
-        let top_pad = if grid_h + 6 <= h { 2 } else { 1 };
-        if grid_w + 2 <= w && top_pad + grid_h + 3 <= h {
-            return Some(Layout {
-                tier: BoardTier::Grid,
-                board_x: w.saturating_sub(grid_w) / 2,
-                board_y: top_pad,
-                board_w: grid_w,
-                file_y: top_pad + 1 + rows * 2,
-            });
-        }
-    }
-
     let (min_w, min_h) = min_viewport_for(rows, cols);
-    if w < min_w || h < min_h {
+    if w < min_w || h < min_h || rows == 0 || cols == 0 {
         return None;
     }
-    let cmp_w = 3 + cols * 2;
-    let cmp_h = rows + 1;
-    let top_pad = if cmp_h + 5 <= h { 2 } else { 1 };
-    Some(Layout {
-        tier: BoardTier::Compact,
-        board_x: w.saturating_sub(cmp_w) / 2,
-        board_y: top_pad,
-        board_w: cmp_w,
-        file_y: top_pad + rows,
-    })
+
+    let header_h = 1u16;
+    let bottom_h = if h >= rows + 7 { 3 } else { 2 };
+    let avail_w = w.saturating_sub(2);
+    let avail_h = h.saturating_sub(header_h + bottom_h);
+
+    if is_intersections {
+        let candidates = [(4u16, 2u16), (3, 1), (2, 1)];
+        for &(cw, ch) in &candidates {
+            let bw = 3 + cols * cw;
+            let bh = rows * ch + 1;
+            if bw <= avail_w && bh <= avail_h {
+                return Some(make_layout(
+                    w, header_h, avail_h, bw, bh, cw, ch, false, false,
+                ));
+            }
+        }
+        return None;
+    }
+
+    let candidates = [
+        (7u16, 3u16, true, true),
+        (6, 3, true, true),
+        (5, 3, true, true),
+        (7, 3, true, false),
+        (6, 3, true, false),
+        (5, 3, true, false),
+        (5, 1, true, true),
+        (4, 1, true, true),
+        (3, 1, true, true),
+        (5, 1, true, false),
+        (4, 1, true, false),
+        (3, 1, true, false),
+        (2, 1, false, false),
+    ];
+
+    for &(cw, ch, framed, grid_lines) in &candidates {
+        let (bw, bh) = cell_board_dims(rows, cols, cw, ch, framed, grid_lines);
+        if bw <= avail_w && bh <= avail_h {
+            return Some(make_layout(
+                w, header_h, avail_h, bw, bh, cw, ch, framed, grid_lines,
+            ));
+        }
+    }
+    None
+}
+
+#[inline]
+const fn cell_board_dims(
+    rows: u16,
+    cols: u16,
+    cw: u16,
+    ch: u16,
+    framed: bool,
+    grid_lines: bool,
+) -> (u16, u16) {
+    if grid_lines {
+        (3 + 1 + cols * (cw + 1), 1 + rows * (ch + 1) + 1)
+    } else if framed {
+        (3 + 2 + cols * cw, 2 + rows * ch + 1)
+    } else {
+        (3 + cols * cw, rows * ch + 1)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+const fn make_layout(
+    w: u16,
+    header_h: u16,
+    avail_h: u16,
+    bw: u16,
+    bh: u16,
+    cell_w: u16,
+    cell_h: u16,
+    framed: bool,
+    grid_lines: bool,
+) -> Layout {
+    let board_x = w.saturating_sub(bw) / 2;
+    let board_y = header_h + avail_h.saturating_sub(bh) / 2;
+    let file_y = board_y + bh - 1;
+    Layout {
+        board_x,
+        board_y,
+        board_w: bw,
+        file_y,
+        cell_w,
+        cell_h,
+        framed,
+        grid_lines,
+    }
 }
 
 fn render_too_small(buf: &mut ScreenBuffer, w: u16, h: u16, rows: u16, cols: u16) {
@@ -200,12 +291,16 @@ fn render_header(buf: &mut ScreenBuffer, w: u16, view: &RenderView<'_>) {
         view.game.side_label(Side::Second),
     );
     let mut left = InlineText::<64>::new();
-    let _ = write!(
-        left,
-        "termchess | {} | {}",
-        view.game.title(),
-        mode_lbl.as_str()
-    );
+    if w >= 28 {
+        let _ = write!(
+            left,
+            "termchess | {} | {}",
+            view.game.title(),
+            mode_lbl.as_str()
+        );
+    } else {
+        let _ = write!(left, "{} | {}", view.game.title(), mode_lbl.as_str());
+    }
     buf.write_str(
         1,
         0,

@@ -168,6 +168,8 @@ pub struct PromotionChoice {
     pub key: char,
     /// Human-readable label for the promotion choice.
     pub label: &'static str,
+    /// Nerd Font v3 symbol for visual rendering.
+    pub nerd: &'static str,
     /// Unicode symbol for visual rendering.
     pub unicode: &'static str,
     /// ASCII fallback character.

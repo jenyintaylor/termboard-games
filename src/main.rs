@@ -10,7 +10,7 @@ use termchess::chess::{parse_fen, perft, ChessGame, START_FEN};
 use termchess::core::{GameMode, HumanPlayer, MatchSession, Player, SearchLimits, Side};
 use termchess::engine::{ChessAgent, SearchEngine, DEFAULT_TT_MIB};
 use termchess::tui::{
-    terminal_size, SessionFactory, TuiApp, TuiConfig, MAX_SURFACE_COLS, MAX_SURFACE_ROWS,
+    terminal_size, GlyphMode, SessionFactory, TuiApp, TuiConfig, MAX_SURFACE_COLS, MAX_SURFACE_ROWS,
 };
 
 struct CliOptions {
@@ -18,7 +18,7 @@ struct CliOptions {
     limits: SearchLimits,
     tt_mib: usize,
     fen: Option<String>,
-    ascii: bool,
+    glyphs: GlyphMode,
     flipped: bool,
     ava_delay_ms: u64,
     once: bool,
@@ -38,7 +38,7 @@ impl Default for CliOptions {
             limits: SearchLimits::default(),
             tt_mib: DEFAULT_TT_MIB,
             fen: None,
-            ascii: true,
+            glyphs: GlyphMode::Nerd,
             flipped: false,
             ava_delay_ms: 350,
             once: false,
@@ -146,7 +146,7 @@ fn main() {
     };
     let config = TuiConfig {
         mode: opts.mode,
-        ascii: opts.ascii,
+        glyphs: opts.glyphs,
         flipped: opts.flipped,
         ava_delay_ms: opts.ava_delay_ms,
     };
@@ -183,8 +183,9 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<CliOptions, Str
         match arg.as_str() {
             "-h" | "--help" => opts.show_help = true,
             "-V" | "--version" => opts.show_version = true,
-            "--ascii" => opts.ascii = true,
-            "--unicode" => opts.ascii = false,
+            "--nerd" => opts.glyphs = GlyphMode::Nerd,
+            "--unicode" => opts.glyphs = GlyphMode::Unicode,
+            "--ascii" => opts.glyphs = GlyphMode::Ascii,
             "--flip" => opts.flipped = true,
             "--once" => opts.once = true,
             "--bench" => opts.bench = true,
@@ -310,7 +311,7 @@ fn run_benchmarks(tt_mib: usize) {
         factory,
         TuiConfig {
             mode: GameMode::HvH,
-            ascii: true,
+            glyphs: GlyphMode::Nerd,
             flipped: false,
             ava_delay_ms: 0,
         },
@@ -364,7 +365,8 @@ OPTIONS:
   --tt-mb <1..64>        Fixed transposition table size in MiB (default: {})
   --ava-delay-ms <ms>    Delay between AvA agent moves in ms (default: 350)
   --fen <FEN>            Start from a custom validated FEN position
-  --ascii | --unicode    ASCII art board (default) or Unicode symbols
+  --nerd | --unicode | --ascii
+                         Piece sprites: Nerd Font (default), Unicode, or ASCII
   --flip                 Flip board orientation
   --once                 Render one ANSI snapshot to stdout and exit
   --width <1..={}>     Override viewport width (useful with --once)

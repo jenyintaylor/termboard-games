@@ -43,12 +43,12 @@ pub struct PieceView {
     pub side: Side,
     /// Compact game-specific piece kind identifier.
     pub kind_id: u8,
-    /// Preferred Unicode display glyph.
+    /// Preferred Nerd Font v3 display glyph.
+    pub nerd: &'static str,
+    /// Standard Unicode display glyph.
     pub unicode: &'static str,
     /// Fallback ASCII display glyph.
     pub ascii: char,
-    /// Optional 5x3 pure-ASCII silhouette for tall terminal viewports.
-    pub ascii_art: Option<[&'static str; 3]>,
     /// Human-readable piece name.
     pub name: &'static str,
     /// Whether the piece is in a promoted state.
@@ -63,6 +63,12 @@ pub trait Piece: Copy + Eq + Send + Sync + 'static {
     /// Returns the compact game-defined piece kind identifier.
     fn kind_id(&self) -> u8;
 
+    /// Returns the Nerd Font v3 glyph for terminal rendering (defaults to Unicode).
+    #[inline]
+    fn symbol_nerd(&self) -> &'static str {
+        self.symbol_unicode()
+    }
+
     /// Returns the Unicode glyph for terminal rendering.
     fn symbol_unicode(&self) -> &'static str;
 
@@ -71,12 +77,6 @@ pub trait Piece: Copy + Eq + Send + Sync + 'static {
 
     /// Returns the display name of this piece.
     fn name(&self) -> &'static str;
-
-    /// Returns an optional 5x3 pure-ASCII silhouette for large terminal squares.
-    #[inline]
-    fn ascii_art(&self) -> Option<[&'static str; 3]> {
-        None
-    }
 
     /// Returns true if this piece is promoted (used by Shogi and promoted Chess pieces).
     #[inline]
@@ -90,9 +90,9 @@ pub trait Piece: Copy + Eq + Send + Sync + 'static {
         PieceView {
             side: self.side(),
             kind_id: self.kind_id(),
+            nerd: self.symbol_nerd(),
             unicode: self.symbol_unicode(),
             ascii: self.symbol_ascii(),
-            ascii_art: self.ascii_art(),
             name: self.name(),
             promoted: self.is_promoted(),
         }

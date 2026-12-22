@@ -11,7 +11,9 @@ use termchess::core::{
     ActionList, Board, GameMode, GameStatus, HumanPlayer, MatchSession, SearchLimits, Side,
 };
 use termchess::engine::SearchEngine;
-use termchess::tui::{Color, KeyEvent, ScreenBuffer, SessionFactory, Style, TuiApp, TuiConfig};
+use termchess::tui::{
+    Color, GlyphMode, KeyEvent, ScreenBuffer, SessionFactory, Style, TuiApp, TuiConfig,
+};
 
 struct CountingAlloc;
 
@@ -66,7 +68,7 @@ fn chess_engine_and_tui_steady_state_perform_zero_heap_allocations() {
         TestFactory,
         TuiConfig {
             mode: GameMode::HvH,
-            ascii: false,
+            glyphs: GlyphMode::Nerd,
             flipped: false,
             ava_delay_ms: 0,
         },

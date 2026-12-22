@@ -18,6 +18,7 @@ BIN = "./target/release/termchess"
 OUT_DIR = Path("screenshots")
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
 FONT_BOLD_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
+NF_FONT_PATH = "/usr/share/fonts/truetype/nerd-fonts/SymbolsNerdFontMono-Regular.ttf"
 CSI_RE = re.compile(r"\x1b\[([0-9;?]*)([A-Za-z])")
 
 DEFAULT_FG = (232, 236, 242)
@@ -162,27 +163,48 @@ class ColorVt:
                 j += 1
 
     def save_png(self, path: Path) -> None:
-        """Render the styled grid to a PNG image using DejaVu Sans Mono."""
-        font_reg = ImageFont.truetype(FONT_PATH, 16)
-        font_bold = ImageFont.truetype(FONT_BOLD_PATH, 16)
-        cw = 10
-        ch = 20
-        pad = 12
-        img = Image.new("RGB", (self.cols * cw + pad * 2, self.rows * ch + pad * 2), DEFAULT_BG)
-        draw = ImageDraw.Draw(img)
+        """Persist this virtual terminal grid as a PNG screenshot."""
+        save_grid_png(self.grid, self.cols, self.rows, path)
 
-        for r in range(self.rows):
-            y = pad + r * ch
-            for c in range(self.cols):
-                glyph, fg, bg, bold = self.grid[r][c]
-                x = pad + c * cw
-                if bg != DEFAULT_BG:
-                    draw.rectangle([x, y, x + cw - 1, y + ch - 1], fill=bg)
-                if glyph != " ":
-                    draw.text((x, y), glyph, fill=fg, font=font_bold if bold else font_reg)
 
-        path.parent.mkdir(parents=True, exist_ok=True)
-        img.save(path)
+def is_nerd_glyph(ch: str) -> bool:
+    """Return true when `ch` resides in a Nerd Font Private Use Area block."""
+    cp = ord(ch)
+    return (0xE000 <= cp <= 0xF8FF) or (0xF0000 <= cp <= 0xFFFFF)
+
+
+def save_grid_png(grid: list[list[tuple[str, tuple[int, int, int], tuple[int, int, int], bool]]], cols: int, rows: int, path: Path) -> None:
+    """Render the styled grid using DejaVu Sans Mono with Symbols Nerd Font Mono fallback."""
+    font_reg = ImageFont.truetype(FONT_PATH, 16)
+    font_bold = ImageFont.truetype(FONT_BOLD_PATH, 16)
+    font_nf = ImageFont.truetype(NF_FONT_PATH, 18) if Path(NF_FONT_PATH).exists() else font_reg
+    cw = 10
+    ch = 20
+    pad = 12
+    img = Image.new("RGB", (cols * cw + pad * 2, rows * ch + pad * 2), DEFAULT_BG)
+    draw = ImageDraw.Draw(img)
+
+    for r in range(rows):
+        y = pad + r * ch
+        for c in range(cols):
+            glyph, fg, bg, bold = grid[r][c]
+            x = pad + c * cw
+            if bg != DEFAULT_BG:
+                draw.rectangle([x, y, x + cw - 1, y + ch - 1], fill=bg)
+            if glyph == " ":
+                continue
+            if is_nerd_glyph(glyph):
+                bbox = draw.textbbox((0, 0), glyph, font=font_nf)
+                gw = bbox[2] - bbox[0]
+                gh = bbox[3] - bbox[1]
+                gx = x + (cw - gw) // 2 - bbox[0]
+                gy = y + (ch - gh) // 2 - bbox[1]
+                draw.text((gx, gy), glyph, fill=fg, font=font_nf)
+            else:
+                draw.text((x, y), glyph, fill=fg, font=font_bold if bold else font_reg)
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(path)
 
 
 def capture_once(args: list[str], cols: int, rows: int, out_path: Path) -> None:
@@ -228,25 +250,15 @@ def capture_pty_interaction(args: list[str], keys: bytes, cols: int, rows: int, 
 
 
 def main() -> int:
-    """Generate the five visual verification screenshots across modes and viewports."""
-    capture_once(["--mode", "hvh"], 100, 32, OUT_DIR / "01_hvh_start_100x32.png")
+    """Generate visual verification screenshots across modes and resized viewports."""
+    capture_once(["--mode", "hvh"], 130, 42, OUT_DIR / "01_hvh_xl_130x42.png")
+    capture_once(["--mode", "hvh"], 100, 32, OUT_DIR / "02_hvh_start_100x32.png")
     capture_pty_interaction(
         ["--mode", "hvh"],
         b" ",
         100,
         32,
-        OUT_DIR / "02_hvh_selected_pty_100x32.png",
-    )
-    capture_once(
-        [
-            "--mode",
-            "avh",
-            "--fen",
-            "r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 4 6",
-        ],
-        100,
-        32,
-        OUT_DIR / "03_avh_midgame_100x32.png",
+        OUT_DIR / "03_hvh_selected_pty_100x32.png",
     )
     capture_once(
         [
@@ -267,6 +279,7 @@ def main() -> int:
         32,
         OUT_DIR / "06_avh_live_moves_100x32.png",
     )
+    capture_once(["--mode", "hvh"], 24, 12, OUT_DIR / "07_min_viewport_24x12.png")
 
     for p in sorted(OUT_DIR.glob("*.png")):
         print(f"SHOT: {p} ({p.stat().st_size} bytes)")

@@ -101,6 +101,7 @@ fn grid_board_supports_shogi_9x9_and_promoted_pieces() {
     let view = dyn_board.piece_at_view(c).expect("piece view present");
     assert!(view.promoted);
     assert_eq!(view.unicode, "と");
+    assert_eq!(view.nerd, "と");
     assert_eq!(dyn_board.geometry().rows, 9);
     assert_eq!(dyn_board.geometry().cols, 9);
 }

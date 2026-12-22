@@ -10,7 +10,7 @@ use crate::core::{
 
 use super::controller::default_cursor;
 use super::input::{decode_bytes, KeyEvent};
-use super::render::{render_ui, viewport_fits, RenderModal, RenderView};
+use super::render::{render_ui, viewport_fits, GlyphMode, RenderModal, RenderView};
 use super::surface::ScreenBuffer;
 use super::terminal::{
     interrupt_requested, poll_read_bytes, take_resize_flag, terminal_size, PollRead, TerminalGuard,
@@ -32,8 +32,8 @@ pub trait SessionFactory {
 pub struct TuiConfig {
     /// Initial match mode (`HvH`, `AvH`, or `AvA`).
     pub mode: GameMode,
-    /// Render strictly with ASCII characters when true.
-    pub ascii: bool,
+    /// Glyph mode used for pieces and board borders.
+    pub glyphs: GlyphMode,
     /// Flip board perspective so `Side::Second` sits at the bottom.
     pub flipped: bool,
     /// Inter-move delay in milliseconds for `AvA` observation mode.
@@ -58,7 +58,7 @@ pub struct TuiApp<F: SessionFactory> {
     pub(crate) selected: Option<Coord>,
     pub(crate) legal_targets: ActionList<MAX_GAME_ACTIONS>,
     pub(crate) flipped: bool,
-    pub(crate) ascii: bool,
+    pub(crate) glyphs: GlyphMode,
     pub(crate) ava_paused: bool,
     pub(crate) ava_step_pending: bool,
     pub(crate) ava_delay_ms: u64,
@@ -96,7 +96,7 @@ impl<F: SessionFactory> TuiApp<F> {
             selected: None,
             legal_targets: ActionList::new(),
             flipped,
-            ascii: config.ascii,
+            glyphs: config.glyphs,
             ava_paused: false,
             ava_step_pending: false,
             ava_delay_ms: config
@@ -244,7 +244,7 @@ impl<F: SessionFactory> TuiApp<F> {
             selected: self.selected,
             legal_targets: &self.legal_targets,
             flipped: self.flipped,
-            ascii: self.ascii,
+            glyphs: self.glyphs,
             agent_thinking: self.worker.is_thinking(),
             ava_paused: self.ava_paused,
             ava_delay_ms: self.ava_delay_ms,

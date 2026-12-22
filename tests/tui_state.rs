@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 use termchess::chess::ChessGame;
 use termchess::core::{Coord, GameMode, HumanPlayer, MatchSession, Player, SearchLimits, Side};
 use termchess::engine::ChessAgent;
+use termchess::tui::render::compute_layout_for;
 use termchess::tui::{
-    decode_bytes, KeyEvent, ScreenBuffer, SessionFactory, TuiApp, TuiConfig, MAX_SURFACE_COLS,
-    MAX_SURFACE_ROWS,
+    decode_bytes, GlyphMode, KeyEvent, ScreenBuffer, SessionFactory, TuiApp, TuiConfig,
+    MAX_SURFACE_COLS, MAX_SURFACE_ROWS,
 };
 
 struct ChessFactory {
@@ -91,7 +92,7 @@ fn vim_hjkl_space_select_u_unselect_and_space_confirm_flow() {
         ChessFactory { fen: None },
         TuiConfig {
             mode: GameMode::HvH,
-            ascii: false,
+            glyphs: GlyphMode::Nerd,
             flipped: false,
             ava_delay_ms: 0,
         },
@@ -131,7 +132,7 @@ fn promotion_picker_supports_keyboard_underpromotion_and_cancel() {
         },
         TuiConfig {
             mode: GameMode::HvH,
-            ascii: false,
+            glyphs: GlyphMode::Nerd,
             flipped: false,
             ava_delay_ms: 0,
         },
@@ -165,7 +166,7 @@ fn mode_switching_and_async_agent_execution_work_across_all_three_modes() {
         ChessFactory { fen: None },
         TuiConfig {
             mode: GameMode::HvH,
-            ascii: true,
+            glyphs: GlyphMode::Ascii,
             flipped: false,
             ava_delay_ms: 0,
         },
@@ -207,7 +208,7 @@ fn renderer_handles_large_medium_tiny_and_too_small_viewports_cleanly() {
         ChessFactory { fen: None },
         TuiConfig {
             mode: GameMode::HvH,
-            ascii: false,
+            glyphs: GlyphMode::Nerd,
             flipped: false,
             ava_delay_ms: 0,
         },
@@ -215,16 +216,34 @@ fn renderer_handles_large_medium_tiny_and_too_small_viewports_cleanly() {
         34,
     );
 
-    for &(w, h) in &[(110, 34), (80, 24), (44, 14), (20, 8), (100, 32)] {
+    for &(w, h) in &[(130, 42), (100, 32), (80, 24), (44, 14), (24, 12), (20, 8)] {
         let out = app.render_snapshot(w, h);
         let text = String::from_utf8_lossy(out);
         assert!(!text.is_empty());
         if w < 24 || h < 12 {
             assert!(text.contains("Too small"));
+        } else if w < 28 {
+            assert!(text.contains("Chess | HvH"));
+            assert!(text.contains("e2: White Pawn"));
         } else {
             assert!(text.contains("termchess"));
         }
     }
+
+    let xl = compute_layout_for(130, 42, 8, 8, false).expect("130x42 fits");
+    let lg = compute_layout_for(100, 32, 8, 8, false).expect("100x32 fits");
+    let md = compute_layout_for(80, 24, 8, 8, false).expect("80x24 fits");
+    let sm = compute_layout_for(44, 14, 8, 8, false).expect("44x14 fits");
+    let xs = compute_layout_for(24, 12, 8, 8, false).expect("24x12 fits");
+    assert!(compute_layout_for(23, 12, 8, 8, false).is_none());
+    assert!(compute_layout_for(24, 11, 8, 8, false).is_none());
+    assert!(xl.grid_lines && xl.cell_w == 7 && xl.cell_h == 3);
+    assert!(!lg.grid_lines && lg.framed && lg.cell_w == 7 && lg.cell_h == 3);
+    assert!(md.grid_lines && md.cell_w == 5 && md.cell_h == 1);
+    assert!(!sm.grid_lines && sm.framed && sm.cell_w == 4 && sm.cell_h == 1);
+    assert!(!xs.framed && xs.cell_w == 2 && xs.cell_h == 1);
+    assert!(xl.board_w >= lg.board_w && lg.board_w >= md.board_w);
+    assert!(md.board_w >= sm.board_w && sm.board_w >= xs.board_w);
 }
 
 #[test]
@@ -251,7 +270,7 @@ fn quit_works_on_too_small_viewport_even_when_modal_is_open() {
         ChessFactory { fen: None },
         TuiConfig {
             mode: GameMode::HvH,
-            ascii: true,
+            glyphs: GlyphMode::Ascii,
             flipped: false,
             ava_delay_ms: 0,
         },
@@ -283,7 +302,7 @@ fn rapid_ava_restart_and_pause_churn_preserves_players_without_panic() {
         ChessFactory { fen: None },
         TuiConfig {
             mode: GameMode::AvA,
-            ascii: true,
+            glyphs: GlyphMode::Ascii,
             flipped: false,
             ava_delay_ms: 0,
         },

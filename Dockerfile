@@ -18,7 +18,14 @@ RUN apt-get update \
         procps \
         ncurses-bin \
         make \
+        curl \
+        ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL -o /tmp/nf.zip https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/NerdFontsSymbolsOnly.zip \
+    && echo "8e617904b980fe3648a4b116808788fe50c99d2d495376cb7c0badbd8a564c47  /tmp/nf.zip" | sha256sum -c - \
+    && mkdir -p /usr/share/fonts/truetype/nerd-fonts \
+    && python3 -c "import zipfile; z=zipfile.ZipFile('/tmp/nf.zip'); open('/usr/share/fonts/truetype/nerd-fonts/SymbolsNerdFontMono-Regular.ttf','wb').write(z.read('SymbolsNerdFontMono-Regular.ttf'))" \
+    && rm -f /tmp/nf.zip \
     && rustup component add rustfmt clippy \
     && groupadd -g "${GID}" builder \
     && useradd -m -u "${UID}" -g "${GID}" -s /bin/bash builder \
