@@ -47,6 +47,8 @@ pub struct PieceView {
     pub unicode: &'static str,
     /// Fallback ASCII display glyph.
     pub ascii: char,
+    /// Optional 5x3 pure-ASCII silhouette for tall terminal viewports.
+    pub ascii_art: Option<[&'static str; 3]>,
     /// Human-readable piece name.
     pub name: &'static str,
     /// Whether the piece is in a promoted state.
@@ -70,6 +72,12 @@ pub trait Piece: Copy + Eq + Send + Sync + 'static {
     /// Returns the display name of this piece.
     fn name(&self) -> &'static str;
 
+    /// Returns an optional 5x3 pure-ASCII silhouette for large terminal squares.
+    #[inline]
+    fn ascii_art(&self) -> Option<[&'static str; 3]> {
+        None
+    }
+
     /// Returns true if this piece is promoted (used by Shogi and promoted Chess pieces).
     #[inline]
     fn is_promoted(&self) -> bool {
@@ -84,6 +92,7 @@ pub trait Piece: Copy + Eq + Send + Sync + 'static {
             kind_id: self.kind_id(),
             unicode: self.symbol_unicode(),
             ascii: self.symbol_ascii(),
+            ascii_art: self.ascii_art(),
             name: self.name(),
             promoted: self.is_promoted(),
         }

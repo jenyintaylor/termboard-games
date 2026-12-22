@@ -110,7 +110,7 @@ impl<F: SessionFactory> TuiApp<F> {
             modal: ActiveModal::None,
             dirty: true,
         };
-        app.set_note("hjkl:move Space:act u:unselect m:mode ? q");
+        app.set_note("");
         app
     }
 
@@ -321,12 +321,9 @@ impl<F: SessionFactory> TuiApp<F> {
                 let mut note = InlineText::<96>::new();
                 let _ = write!(
                     note,
-                    "{} played {} (d{} {}n {}ms)",
+                    "{} played {}",
                     self.session.game().side_label(rec.side),
-                    rec.notation.as_str(),
-                    decision.stats.depth,
-                    decision.stats.nodes,
-                    decision.stats.elapsed_ms
+                    rec.notation.as_str()
                 );
                 self.status_note = note;
                 let delay = if self.session.mode() == GameMode::AvA {

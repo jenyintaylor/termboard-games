@@ -115,6 +115,13 @@ impl<F: SessionFactory> TuiApp<F> {
         }
     }
 
+    fn clear_selection(&mut self) {
+        if self.selected.take().is_some() {
+            self.legal_targets.clear();
+            self.set_note("Selection cleared");
+        }
+    }
+
     fn move_cursor(&mut self, dr_screen: i16, dc_screen: i16) {
         let geom = self.session.game().board().geometry();
         let (dr, dc) = if self.flipped {
@@ -125,12 +132,8 @@ impl<F: SessionFactory> TuiApp<F> {
         let nr = (self.cursor.row as i16 + dr).clamp(0, geom.rows as i16 - 1) as u8;
         let nc = (self.cursor.col as i16 + dc).clamp(0, geom.cols as i16 - 1) as u8;
         self.cursor = Coord::new(nr, nc);
-    }
-
-    fn clear_selection(&mut self) {
-        if self.selected.take().is_some() {
-            self.legal_targets.clear();
-            self.set_note("Selection cleared");
+        if self.selected.is_none() {
+            self.status_note.clear();
         }
     }
 

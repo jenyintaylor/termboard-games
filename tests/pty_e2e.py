@@ -180,15 +180,15 @@ class PtySession:
 def test_hvh_vim_controls_and_teardown() -> None:
     """Verify hjkl movement, Space select, u unselect, illegal target reject, and e4 move."""
     sess = PtySession(["--mode", "hvh"], 100, 32)
-    sess.wait_for("TERMCHESS | Chess | HvH")
+    sess.wait_for("termchess | Chess | HvH")
     sess.wait_for("Cursor: e2 (White Pawn)")
 
     sess.send(b" ")
-    sess.wait_for("Select: e2 (2 legal)")
+    sess.wait_for("Selected e2 (2 legal)")
 
     sess.send(b"u")
     sess.wait_for("Selection cleared")
-    sess.wait_for("Select: none")
+    sess.wait_for("Cursor: e2 (White Pawn)")
 
     sess.send(b" kkk ")
     sess.wait_for("Illegal target e5 for e2")
@@ -208,10 +208,10 @@ def test_promotion_over_pty() -> None:
     """Verify keyboard promotion modal and Rook underpromotion giving check over PTY."""
     fen = "4k3/P7/8/8/8/8/8/4K3 w - - 0 1"
     sess = PtySession(["--mode", "hvh", "--fen", fen], 100, 32)
-    sess.wait_for("TERMCHESS | Chess | HvH")
+    sess.wait_for("termchess | Chess | HvH")
 
     sess.send(b"hhhhkkkkk ")
-    sess.wait_for("Select: a7")
+    sess.wait_for("Selected a7")
 
     sess.send(b"k ")
     sess.wait_for("PROMOTE PIECE")
@@ -255,7 +255,7 @@ def test_ava_autonomous_pause_step_and_cancel() -> None:
         100,
         32,
     )
-    sess.wait_for("TERMCHESS | Chess | AvA")
+    sess.wait_for("termchess | Chess | AvA")
     sess.wait_for("2.", timeout=5.0)
 
     sess.send(b"p")
@@ -279,16 +279,16 @@ def test_ava_autonomous_pause_step_and_cancel() -> None:
 def test_live_resize_and_small_viewport() -> None:
     """Verify SIGWINCH live resizing across large, medium, tiny, and too-small viewports."""
     sess = PtySession(["--mode", "hvh"], 100, 32)
-    sess.wait_for("TERMCHESS | Chess | HvH")
+    sess.wait_for("termchess | Chess | HvH")
 
     sess.resize(80, 24)
-    sess.wait_for("TERMCHESS | Chess | HvH")
+    sess.wait_for("termchess | Chess | HvH")
 
     sess.resize(44, 14)
-    sess.wait_for("TERMCHESS")
+    sess.wait_for("termchess")
 
-    sess.resize(26, 9)
-    sess.wait_for("Too small: 26x9")
+    sess.resize(20, 9)
+    sess.wait_for("Too small: 20x9")
 
     sess.resize(100, 32)
     sess.wait_for("Cursor: e2 (White Pawn)")
@@ -330,7 +330,7 @@ def test_fail_closed_cli() -> None:
 def test_pty_hangup_eof_exits_cleanly() -> None:
     """Verify closing the PTY master (EOF/POLLHUP) exits promptly with restored termios."""
     sess = PtySession(["--mode", "hvh"], 100, 32)
-    sess.wait_for("TERMCHESS | Chess | HvH")
+    sess.wait_for("termchess | Chess | HvH")
 
     t0 = time.monotonic()
     os.close(sess.master)

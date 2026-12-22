@@ -38,7 +38,7 @@ impl Default for CliOptions {
             limits: SearchLimits::default(),
             tt_mib: DEFAULT_TT_MIB,
             fen: None,
-            ascii: false,
+            ascii: true,
             flipped: false,
             ava_delay_ms: 350,
             once: false,
@@ -310,7 +310,7 @@ fn run_benchmarks(tt_mib: usize) {
         factory,
         TuiConfig {
             mode: GameMode::HvH,
-            ascii: false,
+            ascii: true,
             flipped: false,
             ava_delay_ms: 0,
         },
@@ -364,7 +364,7 @@ OPTIONS:
   --tt-mb <1..64>        Fixed transposition table size in MiB (default: {})
   --ava-delay-ms <ms>    Delay between AvA agent moves in ms (default: 350)
   --fen <FEN>            Start from a custom validated FEN position
-  --ascii | --unicode    Select ASCII fallback or Unicode pieces (default: unicode)
+  --ascii | --unicode    ASCII art board (default) or Unicode symbols
   --flip                 Flip board orientation
   --once                 Render one ANSI snapshot to stdout and exit
   --width <1..={}>     Override viewport width (useful with --once)

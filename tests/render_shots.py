@@ -70,6 +70,7 @@ class ColorVt:
         self.bg = DEFAULT_BG
         self.bold = False
         self.dim = False
+        self.reverse = False
         self.pending = ""
         self.grid = [[(" ", DEFAULT_FG, DEFAULT_BG, False) for _ in range(cols)] for _ in range(rows)]
 
@@ -106,8 +107,9 @@ class ColorVt:
                 self.cx = 0
             elif ord(ch) >= 32:
                 if 0 <= self.cy < self.rows and 0 <= self.cx < self.cols:
-                    fg = tuple(int(c * 0.65) for c in self.fg) if self.dim else self.fg
-                    self.grid[self.cy][self.cx] = (ch, fg, self.bg, self.bold)
+                    eff_fg, eff_bg = (self.bg, self.fg) if self.reverse else (self.fg, self.bg)
+                    fg = tuple(int(c * 0.65) for c in eff_fg) if self.dim else eff_fg
+                    self.grid[self.cy][self.cx] = (ch, fg, eff_bg, self.bold)
                     self.cx += 1
 
     def _apply_csi(self, params: str, cmd: str) -> None:
@@ -132,10 +134,21 @@ class ColorVt:
                     self.bg = DEFAULT_BG
                     self.bold = False
                     self.dim = False
+                    self.reverse = False
                 elif code == 1:
                     self.bold = True
                 elif code == 2:
                     self.dim = True
+                elif code == 7:
+                    self.reverse = True
+                elif 30 <= code <= 37:
+                    self.fg = BASE16[code - 30]
+                elif 90 <= code <= 97:
+                    self.fg = BASE16[code - 90 + 8]
+                elif 40 <= code <= 47:
+                    self.bg = BASE16[code - 40]
+                elif 100 <= code <= 107:
+                    self.bg = BASE16[code - 100 + 8]
                 elif code == 39:
                     self.fg = DEFAULT_FG
                 elif code == 49:

@@ -236,6 +236,25 @@ impl Piece for ChessPiece {
     }
 
     #[inline]
+    fn ascii_art(&self) -> Option<[&'static str; 3]> {
+        let rows = match (self.side, self.kind) {
+            (Side::First, ChessPieceKind::Pawn) => ["     ", " (P) ", " === "],
+            (Side::First, ChessPieceKind::Knight) => [" /\\_ ", " /N> ", "/===\\"],
+            (Side::First, ChessPieceKind::Bishop) => [" /^\\ ", " (B) ", "/===\\"],
+            (Side::First, ChessPieceKind::Rook) => ["|_|_|", " |R| ", "|===|"],
+            (Side::First, ChessPieceKind::Queen) => [" \\^/ ", " (Q) ", "/===\\"],
+            (Side::First, ChessPieceKind::King) => ["  +  ", " (K) ", "/===\\"],
+            (Side::Second, ChessPieceKind::Pawn) => ["     ", " (p) ", " ### "],
+            (Side::Second, ChessPieceKind::Knight) => [" /\\_ ", " /#n>", "/###\\"],
+            (Side::Second, ChessPieceKind::Bishop) => [" /^\\ ", "(#b#)", "/###\\"],
+            (Side::Second, ChessPieceKind::Rook) => ["|#|#|", "|#r#|", "|###|"],
+            (Side::Second, ChessPieceKind::Queen) => [" \\^/ ", "(#q#)", "/###\\"],
+            (Side::Second, ChessPieceKind::King) => ["  +  ", "(#k#)", "/###\\"],
+        };
+        Some(rows)
+    }
+
+    #[inline]
     fn name(&self) -> &'static str {
         match self.kind {
             ChessPieceKind::Pawn => "Pawn",

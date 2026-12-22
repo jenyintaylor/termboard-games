@@ -1,6 +1,7 @@
 //! Zero-allocation terminal user interface built strictly over `core` domain traits.
 
 pub mod app;
+pub mod boards;
 pub mod controller;
 pub mod input;
 pub mod render;

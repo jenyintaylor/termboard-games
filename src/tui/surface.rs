@@ -12,6 +12,8 @@ pub enum Color {
     /// Inherit the user's native terminal palette color.
     #[default]
     Default,
+    /// Standard 16-color ANSI palette entry (`0..=15`) honoring the terminal theme.
+    Ansi(u8),
     /// Standard 256-color ANSI palette entry (`0..=255`).
     Indexed(u8),
 }
@@ -27,6 +29,8 @@ pub struct Style {
     pub bold: bool,
     /// Dim/faint intensity attribute.
     pub dim: bool,
+    /// Reverse-video attribute swapping foreground and background.
+    pub reverse: bool,
 }
 
 impl Style {
@@ -38,6 +42,7 @@ impl Style {
             bg: Color::Default,
             bold: false,
             dim: false,
+            reverse: false,
         }
     }
 
@@ -66,6 +71,13 @@ impl Style {
     #[inline]
     pub const fn dim(mut self) -> Self {
         self.dim = true;
+        self
+    }
+
+    /// Returns a style with reverse video enabled.
+    #[inline]
+    pub const fn reverse(mut self) -> Self {
+        self.reverse = true;
         self
     }
 }
@@ -355,8 +367,20 @@ fn write_style(out: &mut Vec<u8>, style: Style) {
     if style.dim {
         out.extend_from_slice(b";2");
     }
+    if style.reverse {
+        out.extend_from_slice(b";7");
+    }
     match style.fg {
         Color::Default => out.extend_from_slice(b";39"),
+        Color::Ansi(code) => {
+            let sgr = if code < 8 {
+                30 + code as usize
+            } else {
+                90 + (code.min(15) - 8) as usize
+            };
+            out.push(b';');
+            write_u16_ascii(out, sgr);
+        }
         Color::Indexed(code) => {
             out.extend_from_slice(b";38;5;");
             write_u16_ascii(out, code as usize);
@@ -364,6 +388,15 @@ fn write_style(out: &mut Vec<u8>, style: Style) {
     }
     match style.bg {
         Color::Default => out.extend_from_slice(b";49"),
+        Color::Ansi(code) => {
+            let sgr = if code < 8 {
+                40 + code as usize
+            } else {
+                100 + (code.min(15) - 8) as usize
+            };
+            out.push(b';');
+            write_u16_ascii(out, sgr);
+        }
         Color::Indexed(code) => {
             out.extend_from_slice(b";48;5;");
             write_u16_ascii(out, code as usize);

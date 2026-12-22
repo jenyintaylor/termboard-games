@@ -215,14 +215,14 @@ fn renderer_handles_large_medium_tiny_and_too_small_viewports_cleanly() {
         34,
     );
 
-    for &(w, h) in &[(110, 34), (80, 24), (44, 14), (24, 8), (100, 32)] {
+    for &(w, h) in &[(110, 34), (80, 24), (44, 14), (20, 8), (100, 32)] {
         let out = app.render_snapshot(w, h);
         let text = String::from_utf8_lossy(out);
         assert!(!text.is_empty());
-        if w < 40 || h < 13 {
+        if w < 24 || h < 12 {
             assert!(text.contains("Too small"));
         } else {
-            assert!(text.contains("TERMCHESS"));
+            assert!(text.contains("termchess"));
         }
     }
 }
@@ -251,7 +251,7 @@ fn quit_works_on_too_small_viewport_even_when_modal_is_open() {
         ChessFactory { fen: None },
         TuiConfig {
             mode: GameMode::HvH,
-            ascii: false,
+            ascii: true,
             flipped: false,
             ava_delay_ms: 0,
         },
