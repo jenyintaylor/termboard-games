@@ -49,25 +49,26 @@ termchess [OPTIONS]
   --ascii | --unicode    ASCII fallback or Unicode chess glyphs (default: unicode)
   --flip                 Flip board orientation
   --once                 Render one ANSI snapshot to stdout and exit
-  --width / --height     Viewport dimensions for --once rendering
+  --width <1..=512>      Viewport width override for --once rendering
+  --height <1..=256>     Viewport height override for --once rendering
   --bench                Run release Perft, Search, and TUI repaint benchmarks
 ```
 
 ## Object-Oriented Architecture & Multi-Game Extensibility
 
-- `src/core/` — Pure polymorphic traits and zero-allocation primitives: `Piece`, `PieceView`, `Board`, `GridBoard<P, MAX_CELLS>`, `TopologyKind` (`Cells` | `Intersections`), `ReserveSlot`, `Action` (`Move` | `Drop` | `Place` | `Pass` | `Resign`), `ActionList<256>`, `Game`, `Player`, `HumanPlayer`, `MatchSession`.
+- `src/core/` — Pure polymorphic traits and zero-allocation primitives: `Piece`, `PieceView`, `Board`, `GridBoard<P, MAX_CELLS>`, `TopologyKind` (`Cells` | `Intersections`), `ReserveSlot`, `Action` (`Move` | `Drop` | `Place` | `Pass` | `Resign`), `ActionList<MAX_GAME_ACTIONS>` (`640`), `Game`, `Player`, `HumanPlayer`, `MatchSession`.
 - `src/chess/` — Concrete `ChessPiece`, `ChessBoard`, `ChessGame` with full FIDE legality, incremental Zobrist hashing, SAN/UCI formatting, fail-closed FEN parsing, and exact Perft verification.
 - `src/engine/` — Bounded-memory `SearchEngine` and `ChessAgent` (fixed power-of-2 16-byte TT clamped to `1..=64` MiB, PeSTO tapered evaluation, iterative-deepening PVS, aspiration windows, quiescence with check evasions, null-move pruning, LMR, killer/history ordering, atomic cancellation).
-- `src/tui/` — Pure `core`-only terminal interface (zero `crate::chess` or `crate::engine` imports), POSIX `termios`/`ioctl`/`poll`/signal RAII guard, double-buffered cell-diff `ScreenBuffer`, lazy `AgentWorker`, responsive large/medium/tiny/too-small layouts, and reserve-slot HUD support ready for Shogi hands and Go prisoners.
+- `src/tui/` — Pure `core`-only terminal interface (zero `crate::chess` or `crate::engine` imports), POSIX `termios`/`ioctl`/`poll`/signal RAII guard with EOF hangup teardown, bounded double-buffered cell-diff `ScreenBuffer` (`<= 512x256`), single-flight lazy `AgentWorker`, responsive large/medium/tiny/too-small layouts, and reserve-slot HUD support ready for Shogi hands and Go prisoners.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ALGORITHMS.md](docs/ALGORITHMS.md) for full details.
 
 ## Measured Performance & Memory Footprint (Docker `--cpus=4 --memory=2g`)
 
-- **Zero heap allocations** verified via custom `GlobalAlloc` across `generate_legal_moves`, `generate_legal_captures`, `perft(3)`, `format_san`, `SearchEngine::search`, and steady-state `TuiApp` input + diff repaints (0 bytes emitted on unchanged frames).
-- **Perft (startpos, depth 5):** `4,865,609` nodes in `348.75 ms` (`13.95M NPS`).
-- **Search (Kiwipete, depth 7):** `751,442` nodes in `508.13 ms` (`1.48M NPS`, `22,342` TT hits, fixed `16 MiB` TT).
-- **TUI Diff Repaint (`100x32`, 2000 steady frames):** `10.08 us/frame`.
+- **Zero heap allocations** verified via custom `GlobalAlloc` across `generate_legal_moves`, `generate_legal_captures`, `perft(3)`, `format_san`, `SearchEngine::search`, steady-state `TuiApp` input + diff repaints (0 bytes emitted on unchanged frames), and worst-case full-screen alternating-style repaints after viewport resize.
+- **Perft (startpos, depth 5):** `4,865,609` nodes in `327.55 ms` (`14.85M NPS`).
+- **Search (Kiwipete, depth 7):** `751,033` nodes in `485.62 ms` (`1.55M NPS`, `22,345` TT hits, fixed `16 MiB` TT).
+- **TUI Diff Repaint (`100x32`, 2000 steady frames):** `10.15 us/frame`.
 - **Live PTY RSS / CPU (`/proc`):**
   - Idle `HvH` (`--tt-mb 4`): **`1.98 MiB` RSS / `1.98 MiB` peak HWM, `0.0%` CPU** (zero agent memory allocated).
-  - Active `AvA` (`--tt-mb 4`, two 4 MiB TTs): **`10.20 MiB` RSS / `10.20 MiB` peak HWM, `41.9%` CPU**.
+  - Active `AvA` (`--tt-mb 4`, two 4 MiB TTs): **`10.21 MiB` RSS / `10.21 MiB` peak HWM, `41.6%` CPU**.

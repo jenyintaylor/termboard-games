@@ -3,8 +3,8 @@
 ## 1. Chess Move Generation & Exact Rules (`src/chess/`)
 
 - **Board Representation:** `ChessBoard` embeds `GridBoard<ChessPiece, 64>` alongside compact packed metadata (`castling_rights: u8`, `en_passant: Option<Coord>`, `halfmove_clock: u16`, `fullmove_number: u16`, cached king coordinates `[Coord; 2]`, and incremental `zobrist_hash: u64`).
-- **Make / Unmake Stack:** Every move pushes a compact `Copy` `UndoRecord` onto a bounded undo stack rather than cloning heap state during tree search, restoring piece placement, castling rights, en passant target, halfmove clock, king squares, and Zobrist hash in $O(1)$.
-- **Legality Enforcement:** Pseudo-legal moves are generated into a stack-allocated `ActionList<256>` and filtered via `is_square_attacked` after make/unmake, eliminating subtle pin and en-passant horizontal discovered-check bugs by construction. Castling verifies king not in check, transit square not attacked, destination square not attacked, and unoccupied path.
+- **Make / Unmake Stack:** Every move returns a compact `Copy` `UndoEntry` kept on the call stack during tree search (and pushed onto `ChessGame`'s `Vec<UndoEntry>` for match history/undo) rather than cloning heap state during search, restoring piece placement, castling rights, en passant target, halfmove clock, king squares, and Zobrist hash in $O(1)$.
+- **Legality Enforcement:** Pseudo-legal moves are generated into a stack-allocated `ActionList<256>` (and exported through `Game::legal_actions_into` into `ActionList<MAX_GAME_ACTIONS>`, capacity 640 to fit Chess, Go, and Shogi) and filtered via `is_square_attacked` after make/unmake, eliminating subtle pin and en-passant horizontal discovered-check bugs by construction. Castling verifies king not in check, transit square not attacked, destination square not attacked, and unoccupied path.
 - **Draw & Terminal Detection:**
   - Checkmate vs. stalemate distinguished when legal move count is 0 by king attack check.
   - 50-move rule triggers at `halfmove_clock >= 100`.
