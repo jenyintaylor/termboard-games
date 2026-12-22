@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod eval;
 pub mod ordering;
+pub mod quiescence;
 pub mod search;
 pub mod tt;
 

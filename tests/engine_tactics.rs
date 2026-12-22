@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use termchess::chess::{format_uci, parse_uci, ChessGame};
+use termchess::chess::{format_uci, parse_fen, parse_uci, ChessGame};
 use termchess::core::{GameMode, MatchSession, Player, SearchLimits, Side};
-use termchess::engine::{ChessAgent, TranspositionTable, MAX_TT_MIB, MIN_TT_MIB};
+use termchess::engine::{evaluate, ChessAgent, TranspositionTable, MAX_TT_MIB, MIN_TT_MIB};
 
 #[test]
 fn finds_forced_mate_in_one() {
@@ -167,5 +167,36 @@ fn agent_vs_agent_match_plays_legal_moves_and_terminates_cleanly() {
         session.game().status().is_terminal(),
         "expected winning queen endgame to finish within 80 plies (ended at {})",
         session.game().export_state()
+    );
+}
+
+#[test]
+fn prioritizes_checkmate_over_fifty_move_rule_on_halfmove_99() {
+    let game = ChessGame::from_fen("6k1/5ppp/8/8/8/8/8/R5K1 w - - 99 60").expect("valid FEN");
+    let mut agent = ChessAgent::new(
+        "Mate99",
+        Side::First,
+        SearchLimits {
+            max_depth: 3,
+            max_time_ms: 500,
+            max_nodes: 0,
+        },
+        2,
+    );
+    let cancel = AtomicBool::new(false);
+    let decision = agent.choose_action(&game, &cancel).expect("decision");
+    assert_eq!(format_uci(decision.action).as_str(), "a1a8");
+    assert!(decision.stats.score_cp > 28_000);
+}
+
+#[test]
+fn doubled_opponent_pawns_still_block_passed_pawn_bonus() {
+    let blocked = parse_fen("4k3/3p4/8/4P3/3p4/8/8/4K3 w - - 0 1").expect("valid FEN");
+    let unblocked = parse_fen("4k3/7p/8/4P3/3p4/8/8/4K3 w - - 0 1").expect("valid FEN");
+    assert!(
+        evaluate(&unblocked) > evaluate(&blocked) + 15,
+        "expected unblocked passed pawn ({}) to score higher than doubled-pawn blocked ({})",
+        evaluate(&unblocked),
+        evaluate(&blocked)
     );
 }

@@ -3,11 +3,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::chess::{generate_legal_captures, generate_legal_moves, ChessBoard};
+use crate::chess::{generate_legal_moves, ChessBoard};
 use crate::core::{Action, ActionList, AgentDecision, Board, SearchLimits, SearchStats};
 
 use super::eval::evaluate;
-use super::ordering::{is_tactical_move, pick_best_move, score_captures, MoveOrdering};
+use super::ordering::{is_tactical_move, pick_best_move, MoveOrdering};
 use super::tt::{BoundKind, RepetitionStack, TranspositionTable};
 
 /// Maximum search recursion depth in plies.
@@ -18,16 +18,38 @@ const INF_SCORE: i32 = 30_000;
 const MATE_THRESHOLD: i32 = 28_000;
 const CHECK_INTERVAL_MASK: u64 = 2047;
 
+#[derive(Copy, Clone)]
+struct NodeParams {
+    depth: u8,
+    ply: usize,
+    alpha: i32,
+    beta: i32,
+    allow_null: bool,
+}
+
+impl NodeParams {
+    #[inline]
+    const fn child(depth: u8, ply: usize, alpha: i32, beta: i32, allow_null: bool) -> Self {
+        Self {
+            depth,
+            ply,
+            alpha,
+            beta,
+            allow_null,
+        }
+    }
+}
+
 /// Reusable zero-hot-path-allocation chess search engine with bounded memory.
 pub struct SearchEngine {
     tt: TranspositionTable,
     ordering: MoveOrdering,
     rep: RepetitionStack,
-    nodes: u64,
+    pub(crate) nodes: u64,
     tt_hits: u64,
     max_nodes: u64,
     deadline: Instant,
-    aborted: bool,
+    pub(crate) aborted: bool,
 }
 
 impl SearchEngine {
@@ -58,7 +80,7 @@ impl SearchEngine {
     }
 
     #[inline]
-    fn check_abort(&mut self, cancel: &AtomicBool) -> bool {
+    pub(crate) fn check_abort(&mut self, cancel: &AtomicBool) -> bool {
         if self.aborted {
             return true;
         }
@@ -212,11 +234,23 @@ impl SearchEngine {
                 continue;
             };
             let score = if idx == 0 {
-                -self.negamax(board, depth - 1, 1, -beta, -alpha, cancel)
+                -self.negamax(
+                    board,
+                    NodeParams::child(depth - 1, 1, -beta, -alpha, true),
+                    cancel,
+                )
             } else {
-                let probe = -self.negamax(board, depth - 1, 1, -alpha - 1, -alpha, cancel);
+                let probe = -self.negamax(
+                    board,
+                    NodeParams::child(depth - 1, 1, -alpha - 1, -alpha, true),
+                    cancel,
+                );
                 if probe > alpha && probe < beta && !self.aborted {
-                    -self.negamax(board, depth - 1, 1, -beta, -alpha, cancel)
+                    -self.negamax(
+                        board,
+                        NodeParams::child(depth - 1, 1, -beta, -alpha, true),
+                        cancel,
+                    )
                 } else {
                     probe
                 }
@@ -246,38 +280,42 @@ impl SearchEngine {
         (best_score, best_move)
     }
 
-    fn negamax(
-        &mut self,
-        board: &mut ChessBoard,
-        depth: u8,
-        ply: usize,
-        mut alpha: i32,
-        beta: i32,
-        cancel: &AtomicBool,
-    ) -> i32 {
+    fn negamax(&mut self, board: &mut ChessBoard, p: NodeParams, cancel: &AtomicBool) -> i32 {
         self.nodes += 1;
         if self.check_abort(cancel) {
             return 0;
         }
-        if ply >= MAX_PLY - 1 {
+        if p.ply >= MAX_PLY - 1 {
             return evaluate(board);
         }
 
         let hash = board.zobrist_hash();
-        if board.halfmove_clock() >= 100
-            || board.is_insufficient_material()
-            || self.rep.contains(hash)
-        {
+        let in_check = board.in_check(board.side_to_move());
+        if board.is_insufficient_material() || self.rep.contains(hash) {
             return 0;
         }
+        if board.halfmove_clock() >= 100 {
+            if !in_check {
+                return 0;
+            }
+            let mut evasions = ActionList::<256>::new();
+            generate_legal_moves(board, &mut evasions);
+            return if evasions.is_empty() {
+                -MATE_SCORE + p.ply as i32
+            } else {
+                0
+            };
+        }
 
+        let mut alpha = p.alpha;
+        let beta = p.beta;
         let is_pv = beta - alpha > 1;
         let orig_alpha = alpha;
         let mut tt_move = None;
-        if let Some(entry) = self.tt.probe(hash, ply) {
+        if let Some(entry) = self.tt.probe(hash, p.ply) {
             self.tt_hits += 1;
             tt_move = entry.best_move;
-            if !is_pv && entry.depth >= depth {
+            if !is_pv && entry.depth >= p.depth {
                 match entry.bound {
                     BoundKind::Exact => return entry.score,
                     BoundKind::Lower if entry.score >= beta => return entry.score,
@@ -287,27 +325,30 @@ impl SearchEngine {
             }
         }
 
-        let in_check = board.in_check(board.side_to_move());
-        let eff_depth = if in_check && ply < MAX_PLY - 2 {
-            depth.saturating_add(1)
+        let eff_depth = if in_check && p.ply < MAX_PLY - 2 {
+            p.depth.saturating_add(1)
         } else {
-            depth
+            p.depth
         };
 
         if eff_depth == 0 {
-            return self.quiescence(board, ply, alpha, beta, cancel);
+            return self.quiescence(board, p.ply, alpha, beta, cancel);
         }
 
-        if !is_pv
+        if p.allow_null
+            && !is_pv
             && !in_check
             && eff_depth >= 3
             && beta.abs() < MATE_THRESHOLD
             && board.has_non_pawn_material(board.side_to_move())
         {
             let (prev_ep, prev_hash) = board.make_null_move();
-            let r = 2 + u8::from(eff_depth >= 6);
-            let null_depth = eff_depth.saturating_sub(1 + r);
-            let null_score = -self.negamax(board, null_depth, ply + 1, -beta, -beta + 1, cancel);
+            let null_depth = eff_depth.saturating_sub(3 + u8::from(eff_depth >= 6));
+            let null_score = -self.negamax(
+                board,
+                NodeParams::child(null_depth, p.ply + 1, -beta, -beta + 1, false),
+                cancel,
+            );
             board.unmake_null_move(prev_ep, prev_hash);
             if self.aborted {
                 return 0;
@@ -321,7 +362,7 @@ impl SearchEngine {
         generate_legal_moves(board, &mut moves);
         if moves.is_empty() {
             return if in_check {
-                -MATE_SCORE + ply as i32
+                -MATE_SCORE + p.ply as i32
             } else {
                 0
             };
@@ -330,7 +371,7 @@ impl SearchEngine {
         let pushed_rep = self.rep.push(hash);
         let mut scores = [0i32; 256];
         self.ordering
-            .score_moves(board, &moves, tt_move, ply, &mut scores);
+            .score_moves(board, &moves, tt_move, p.ply, &mut scores);
 
         let mut best_move = moves.get(0);
         let mut best_score = -INF_SCORE;
@@ -343,8 +384,13 @@ impl SearchEngine {
                 continue;
             };
 
+            let next_ply = p.ply + 1;
             let score = if idx == 0 {
-                -self.negamax(board, eff_depth - 1, ply + 1, -beta, -alpha, cancel)
+                -self.negamax(
+                    board,
+                    NodeParams::child(eff_depth - 1, next_ply, -beta, -alpha, true),
+                    cancel,
+                )
             } else {
                 let gives_check = board.in_check(board.side_to_move());
                 let reduce = eff_depth >= 3
@@ -352,16 +398,26 @@ impl SearchEngine {
                     && !in_check
                     && !gives_check
                     && !is_tactical
-                    && !self.ordering.is_killer(ply, action);
+                    && !self.ordering.is_killer(p.ply, action);
                 let red_depth = if reduce { eff_depth - 2 } else { eff_depth - 1 };
-                let mut probe =
-                    -self.negamax(board, red_depth, ply + 1, -alpha - 1, -alpha, cancel);
+                let mut probe = -self.negamax(
+                    board,
+                    NodeParams::child(red_depth, next_ply, -alpha - 1, -alpha, true),
+                    cancel,
+                );
                 if probe > alpha && reduce && !self.aborted {
-                    probe =
-                        -self.negamax(board, eff_depth - 1, ply + 1, -alpha - 1, -alpha, cancel);
+                    probe = -self.negamax(
+                        board,
+                        NodeParams::child(eff_depth - 1, next_ply, -alpha - 1, -alpha, true),
+                        cancel,
+                    );
                 }
                 if probe > alpha && probe < beta && !self.aborted {
-                    probe = -self.negamax(board, eff_depth - 1, ply + 1, -beta, -alpha, cancel);
+                    probe = -self.negamax(
+                        board,
+                        NodeParams::child(eff_depth - 1, next_ply, -beta, -alpha, true),
+                        cancel,
+                    );
                 }
                 probe
             };
@@ -378,7 +434,7 @@ impl SearchEngine {
                     alpha = score;
                     if alpha >= beta {
                         if !is_tactical {
-                            self.ordering.record_killer(ply, action);
+                            self.ordering.record_killer(p.ply, action);
                             self.ordering.record_history(
                                 board.side_to_move().index(),
                                 action,
@@ -396,70 +452,9 @@ impl SearchEngine {
         if !self.aborted {
             let bound = classify_bound(best_score, orig_alpha, beta);
             self.tt
-                .store(hash, best_move, best_score, eff_depth, bound, ply);
+                .store(hash, best_move, best_score, eff_depth, bound, p.ply);
         }
         best_score
-    }
-
-    fn quiescence(
-        &mut self,
-        board: &mut ChessBoard,
-        ply: usize,
-        mut alpha: i32,
-        beta: i32,
-        cancel: &AtomicBool,
-    ) -> i32 {
-        self.nodes += 1;
-        if self.check_abort(cancel) {
-            return 0;
-        }
-        if ply >= MAX_PLY - 1 {
-            return evaluate(board);
-        }
-
-        let in_check = board.in_check(board.side_to_move());
-        if !in_check {
-            let stand_pat = evaluate(board);
-            if stand_pat >= beta {
-                return beta;
-            }
-            if stand_pat > alpha {
-                alpha = stand_pat;
-            }
-        }
-
-        let mut moves = ActionList::<256>::new();
-        if in_check {
-            generate_legal_moves(board, &mut moves);
-            if moves.is_empty() {
-                return -MATE_SCORE + ply as i32;
-            }
-        } else {
-            generate_legal_captures(board, &mut moves);
-        }
-
-        let mut scores = [0i32; 256];
-        score_captures(board, &moves, &mut scores);
-
-        for idx in 0..moves.len() {
-            pick_best_move(&mut moves, &mut scores, idx);
-            let action = moves.get(idx).expect("idx");
-            let Some(undo) = board.make_move(action) else {
-                continue;
-            };
-            let score = -self.quiescence(board, ply + 1, -beta, -alpha, cancel);
-            board.unmake_move(action, undo);
-            if self.aborted {
-                return 0;
-            }
-            if score >= beta {
-                return beta;
-            }
-            if score > alpha {
-                alpha = score;
-            }
-        }
-        alpha
     }
 }
 

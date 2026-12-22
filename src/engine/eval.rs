@@ -123,6 +123,7 @@ pub fn evaluate(board: &ChessBoard) -> i32 {
     let mut bishops = [0u8; 2];
     let mut pawn_file_counts = [[0u8; 8]; 2];
     let mut pawn_most_adv = [[7u8; 8], [0u8; 8]];
+    let mut pawn_least_adv = [[0u8; 8], [7u8; 8]];
     let mut rooks = [[0u8; 8]; 2];
 
     for (coord, piece) in board.grid().iter_occupied() {
@@ -142,11 +143,11 @@ pub fn evaluate(board: &ChessBoard) -> i32 {
                 let f = coord.col as usize;
                 pawn_file_counts[s][f] += 1;
                 if s == 0 {
-                    if coord.row < pawn_most_adv[0][f] {
-                        pawn_most_adv[0][f] = coord.row;
-                    }
-                } else if coord.row > pawn_most_adv[1][f] {
-                    pawn_most_adv[1][f] = coord.row;
+                    pawn_most_adv[0][f] = pawn_most_adv[0][f].min(coord.row);
+                    pawn_least_adv[0][f] = pawn_least_adv[0][f].max(coord.row);
+                } else {
+                    pawn_most_adv[1][f] = pawn_most_adv[1][f].max(coord.row);
+                    pawn_least_adv[1][f] = pawn_least_adv[1][f].min(coord.row);
                 }
             }
             ChessPieceKind::Rook => {
@@ -180,9 +181,9 @@ pub fn evaluate(board: &ChessBoard) -> i32 {
                 let blocked_ahead = (f.saturating_sub(1)..=(f + 1).min(7)).any(|af| {
                     pawn_file_counts[opp][af] > 0
                         && if s == 0 {
-                            pawn_most_adv[opp][af] < row
+                            pawn_least_adv[opp][af] < row
                         } else {
-                            pawn_most_adv[opp][af] > row
+                            pawn_least_adv[opp][af] > row
                         }
                 });
                 if !blocked_ahead {
