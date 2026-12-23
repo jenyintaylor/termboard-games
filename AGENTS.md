@@ -4,6 +4,27 @@ Read this before touching anything. These rules are law, not suggestions. Live s
 
 ---
 
+## Documentation & Scoped Rules
+
+Follow every doc and directory-level `AGENTS.md` relevant to the paths you touch (all paths relative to repo root):
+
+| Path | Scope & Purpose |
+|---|---|
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Subsystem boundaries, dependency graph, coordinates, controls, layout/shading invariants, memory contract |
+| [`docs/ALGORITHMS.md`](docs/ALGORITHMS.md) | Chess movegen/rules rationale, Perft ground truth, engine search/eval design, diff-renderer mechanics |
+| [`src/core/AGENTS.md`](src/core/AGENTS.md) | Polymorphic `Piece`/`Board`/`Game`/`Player` contracts, zero upward deps, fixed-capacity stack types, Shogi/Go readiness |
+| [`src/chess/AGENTS.md`](src/chess/AGENTS.md) | FIDE rules invariants, `make`/`unmake` + Zobrist parity, fail-closed parsing, Perft & sprite embedding rules |
+| [`src/engine/AGENTS.md`](src/engine/AGENTS.md) | Bounded TT, zero-alloc search, cooperative cancellation, tactical correctness parity |
+| [`src/tui/AGENTS.md`](src/tui/AGENTS.md) | `core`-only layering, zero steady-state allocs, grid/shading/viewport contracts, controls, RAII teardown, PTY/PNG checks |
+| [`assets/AGENTS.md`](assets/AGENTS.md) | Silhouette mask format, compile-time validation, shared-silhouette palette rule, future game asset layout |
+| [`tests/AGENTS.md`](tests/AGENTS.md) | Docker-only verification, real-boundary testing, `zero_alloc_hotpath`, `hygiene_check.py` gates |
+
+Additional repo landmarks:
+- [`Makefile`](Makefile) & [`Dockerfile`](Dockerfile) — containerized build, check, PTY, benchmark, screenshot, and audit entrypoints (compiled binary runs standalone without Docker).
+- [`.agents/h2o/library/`](.agents/h2o/library/) — project-scoped `h2o` evolved harness library; never silently promote entries to shared global libraries.
+
+---
+
 ## 1. Environment, Docker & Workspace Hygiene
 
 - **Docker-first execution:** All package installs, compilation, tests, benchmarks, and stateful runs happen inside Docker (`Dockerfile`, `compose.yml`, or containerized `Makefile` targets). Never install packages or run dev/test workloads raw on the host. Standard read-only host inspection tools (`ls`, `find`, `git`, `wc`, `grep`) are permitted.
