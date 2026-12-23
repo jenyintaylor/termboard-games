@@ -6,13 +6,10 @@ DOCKER_TTY := docker run --rm -it --cpus=4 --memory=2g --memory-swap=2g -u $(UID
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 
-.PHONY: image assets build test fmt clippy check pty bench shot audit run install uninstall clean
+.PHONY: image build test fmt clippy check pty bench shot audit run install uninstall clean
 
 image:
 	docker build --build-arg UID=$(UID) --build-arg GID=$(GID) -t $(IMAGE) .
-
-assets: image
-	$(DOCKER_RUN) python3 scripts/generate_sprites.py
 
 build: image
 	$(DOCKER_RUN) cargo build --release

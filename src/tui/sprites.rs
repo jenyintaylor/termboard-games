@@ -29,8 +29,6 @@ pub fn render_sprite(
     }
     let pw = (draw_w as u64) * 2;
     let ph = (draw_h as u64) * 2;
-    let pad_top = u64::from(draw_h >= 3);
-    let inner_ph = ph.saturating_sub(pad_top);
     let sw = mask.width as u64;
     let sh = mask.height as u64;
     let thresh = mask.threshold as u64;
@@ -44,23 +42,17 @@ pub fn render_sprite(
             let px_left = (col as u64) * 2;
             let px_right = px_left + 1;
             let mut bits = 0usize;
-            if py_top >= pad_top {
-                let sy = py_top - pad_top;
-                if sample_filled(mask, sw, sh, px_left, sy, pw, inner_ph, thresh) {
-                    bits |= 8;
-                }
-                if sample_filled(mask, sw, sh, px_right, sy, pw, inner_ph, thresh) {
-                    bits |= 4;
-                }
+            if sample_filled(mask, sw, sh, px_left, py_top, pw, ph, thresh) {
+                bits |= 8;
             }
-            if py_bot >= pad_top {
-                let sy = py_bot - pad_top;
-                if sample_filled(mask, sw, sh, px_left, sy, pw, inner_ph, thresh) {
-                    bits |= 2;
-                }
-                if sample_filled(mask, sw, sh, px_right, sy, pw, inner_ph, thresh) {
-                    bits |= 1;
-                }
+            if sample_filled(mask, sw, sh, px_right, py_top, pw, ph, thresh) {
+                bits |= 4;
+            }
+            if sample_filled(mask, sw, sh, px_left, py_bot, pw, ph, thresh) {
+                bits |= 2;
+            }
+            if sample_filled(mask, sw, sh, px_right, py_bot, pw, ph, thresh) {
+                bits |= 1;
             }
             if bits != 0 {
                 buf.put(x0 + col, y0 + row, QUADS[bits], filled_style);

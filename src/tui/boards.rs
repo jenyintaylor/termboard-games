@@ -139,15 +139,16 @@ fn render_square(
     buf.fill_rect(sq_x, sq_y, cw, ch, ' ', Style::plain().with_bg(sq_bg));
 
     if let Some(pv) = piece {
-        let use_sprite =
-            view.glyphs == GlyphMode::Nerd && ch >= 3 && cw >= 5 && pv.sprite.is_some();
-        if use_sprite {
-            if let Some(mask) = pv.sprite {
-                let draw_w = (ch.saturating_mul(2)).min(cw);
-                let draw_x = sq_x + (cw - draw_w) / 2;
-                let pstyle = piece_style(pv, view.glyphs, is_check, is_selected, true, sq_bg);
-                render_sprite(buf, mask, draw_x, sq_y, draw_w, ch, pstyle, sq_bg);
-            }
+        let draw_w = (ch.saturating_mul(2)).min(cw);
+        let sprite = if view.glyphs == GlyphMode::Nerd && ch >= 3 && cw >= 5 {
+            pv.sprite_for(draw_w, ch)
+        } else {
+            None
+        };
+        if let Some(mask) = sprite {
+            let draw_x = sq_x + (cw - draw_w) / 2;
+            let pstyle = piece_style(pv, view.glyphs, is_check, is_selected, true, sq_bg);
+            render_sprite(buf, mask, draw_x, sq_y, draw_w, ch, pstyle, sq_bg);
         } else {
             let glyph = display_glyph(pv, view.glyphs);
             let mut pstyle = piece_style(pv, view.glyphs, is_check, is_selected, false, sq_bg);

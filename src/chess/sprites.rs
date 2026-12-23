@@ -1,62 +1,85 @@
-//! Compile-time embedded 32x32 sprite mask assets sampled from Nerd Font v3 chess glyphs.
+//! Compile-time embedded `12x6` and `16x8` chess silhouette masks for quadrant sprites.
 
-use crate::core::{Side, SpriteMask};
+use crate::core::SpriteMask;
 
 use super::piece::ChessPieceKind;
 
-const SPRITE_DIM: usize = 32;
-const SPRITE_LEN: usize = SPRITE_DIM * SPRITE_DIM;
-const WHITE_THRESHOLD: u8 = 25;
-const BLACK_THRESHOLD: u8 = 41;
+const MASK_THRESHOLD: u8 = 50;
+const W12: usize = 12;
+const H12: usize = 6;
+const L12: usize = W12 * H12;
+const W16: usize = 16;
+const H16: usize = 8;
+const L16: usize = W16 * H16;
 
-const WHITE_KING: [u8; SPRITE_LEN] = parse_mask(include_str!("../../assets/chess/white/king.txt"));
-const WHITE_QUEEN: [u8; SPRITE_LEN] =
-    parse_mask(include_str!("../../assets/chess/white/queen.txt"));
-const WHITE_ROOK: [u8; SPRITE_LEN] = parse_mask(include_str!("../../assets/chess/white/rook.txt"));
-const WHITE_BISHOP: [u8; SPRITE_LEN] =
-    parse_mask(include_str!("../../assets/chess/white/bishop.txt"));
-const WHITE_KNIGHT: [u8; SPRITE_LEN] =
-    parse_mask(include_str!("../../assets/chess/white/knight.txt"));
-const WHITE_PAWN: [u8; SPRITE_LEN] = parse_mask(include_str!("../../assets/chess/white/pawn.txt"));
+const KING_12X6: [u8; L12] = parse_mask(include_str!("../../assets/chess/12x6/king.txt"));
+const QUEEN_12X6: [u8; L12] = parse_mask(include_str!("../../assets/chess/12x6/queen.txt"));
+const ROOK_12X6: [u8; L12] = parse_mask(include_str!("../../assets/chess/12x6/rook.txt"));
+const BISHOP_12X6: [u8; L12] = parse_mask(include_str!("../../assets/chess/12x6/bishop.txt"));
+const KNIGHT_12X6: [u8; L12] = parse_mask(include_str!("../../assets/chess/12x6/knight.txt"));
+const PAWN_12X6: [u8; L12] = parse_mask(include_str!("../../assets/chess/12x6/pawn.txt"));
 
-const BLACK_KING: [u8; SPRITE_LEN] = parse_mask(include_str!("../../assets/chess/black/king.txt"));
-const BLACK_QUEEN: [u8; SPRITE_LEN] =
-    parse_mask(include_str!("../../assets/chess/black/queen.txt"));
-const BLACK_ROOK: [u8; SPRITE_LEN] = parse_mask(include_str!("../../assets/chess/black/rook.txt"));
-const BLACK_BISHOP: [u8; SPRITE_LEN] =
-    parse_mask(include_str!("../../assets/chess/black/bishop.txt"));
-const BLACK_KNIGHT: [u8; SPRITE_LEN] =
-    parse_mask(include_str!("../../assets/chess/black/knight.txt"));
-const BLACK_PAWN: [u8; SPRITE_LEN] = parse_mask(include_str!("../../assets/chess/black/pawn.txt"));
+const KING_16X8: [u8; L16] = parse_mask(include_str!("../../assets/chess/16x8/king.txt"));
+const QUEEN_16X8: [u8; L16] = parse_mask(include_str!("../../assets/chess/16x8/queen.txt"));
+const ROOK_16X8: [u8; L16] = parse_mask(include_str!("../../assets/chess/16x8/rook.txt"));
+const BISHOP_16X8: [u8; L16] = parse_mask(include_str!("../../assets/chess/16x8/bishop.txt"));
+const KNIGHT_16X8: [u8; L16] = parse_mask(include_str!("../../assets/chess/16x8/knight.txt"));
+const PAWN_16X8: [u8; L16] = parse_mask(include_str!("../../assets/chess/16x8/pawn.txt"));
 
-/// Returns the embedded canonical sprite mask for the given chess side and piece kind.
+const KING_MASKS: [SpriteMask; 2] = [mask_12x6(&KING_12X6), mask_16x8(&KING_16X8)];
+const QUEEN_MASKS: [SpriteMask; 2] = [mask_12x6(&QUEEN_12X6), mask_16x8(&QUEEN_16X8)];
+const ROOK_MASKS: [SpriteMask; 2] = [mask_12x6(&ROOK_12X6), mask_16x8(&ROOK_16X8)];
+const BISHOP_MASKS: [SpriteMask; 2] = [mask_12x6(&BISHOP_12X6), mask_16x8(&BISHOP_16X8)];
+const KNIGHT_MASKS: [SpriteMask; 2] = [mask_12x6(&KNIGHT_12X6), mask_16x8(&KNIGHT_16X8)];
+const PAWN_MASKS: [SpriteMask; 2] = [mask_12x6(&PAWN_12X6), mask_16x8(&PAWN_16X8)];
+
+/// Returns the default scalable silhouette mask (`16x8`) for the given chess piece kind.
 #[inline]
-pub const fn chess_sprite(side: Side, kind: ChessPieceKind) -> SpriteMask {
-    let (samples, threshold): (&'static [u8], u8) = match (side, kind) {
-        (Side::First, ChessPieceKind::King) => (&WHITE_KING, WHITE_THRESHOLD),
-        (Side::First, ChessPieceKind::Queen) => (&WHITE_QUEEN, WHITE_THRESHOLD),
-        (Side::First, ChessPieceKind::Rook) => (&WHITE_ROOK, WHITE_THRESHOLD),
-        (Side::First, ChessPieceKind::Bishop) => (&WHITE_BISHOP, WHITE_THRESHOLD),
-        (Side::First, ChessPieceKind::Knight) => (&WHITE_KNIGHT, WHITE_THRESHOLD),
-        (Side::First, ChessPieceKind::Pawn) => (&WHITE_PAWN, WHITE_THRESHOLD),
-        (Side::Second, ChessPieceKind::King) => (&BLACK_KING, BLACK_THRESHOLD),
-        (Side::Second, ChessPieceKind::Queen) => (&BLACK_QUEEN, BLACK_THRESHOLD),
-        (Side::Second, ChessPieceKind::Rook) => (&BLACK_ROOK, BLACK_THRESHOLD),
-        (Side::Second, ChessPieceKind::Bishop) => (&BLACK_BISHOP, BLACK_THRESHOLD),
-        (Side::Second, ChessPieceKind::Knight) => (&BLACK_KNIGHT, BLACK_THRESHOLD),
-        (Side::Second, ChessPieceKind::Pawn) => (&BLACK_PAWN, BLACK_THRESHOLD),
-    };
-    SpriteMask {
-        width: SPRITE_DIM as u8,
-        height: SPRITE_DIM as u8,
-        samples,
-        threshold,
+pub const fn chess_sprite(kind: ChessPieceKind) -> SpriteMask {
+    match kind {
+        ChessPieceKind::King => mask_16x8(&KING_16X8),
+        ChessPieceKind::Queen => mask_16x8(&QUEEN_16X8),
+        ChessPieceKind::Rook => mask_16x8(&ROOK_16X8),
+        ChessPieceKind::Bishop => mask_16x8(&BISHOP_16X8),
+        ChessPieceKind::Knight => mask_16x8(&KNIGHT_16X8),
+        ChessPieceKind::Pawn => mask_16x8(&PAWN_16X8),
     }
 }
 
-const fn parse_mask(raw: &str) -> [u8; SPRITE_LEN] {
+/// Returns all resolution-matched silhouette masks (`12x6` and `16x8`) for a chess piece kind.
+#[inline]
+pub const fn chess_sprite_masks(kind: ChessPieceKind) -> &'static [SpriteMask] {
+    match kind {
+        ChessPieceKind::King => &KING_MASKS,
+        ChessPieceKind::Queen => &QUEEN_MASKS,
+        ChessPieceKind::Rook => &ROOK_MASKS,
+        ChessPieceKind::Bishop => &BISHOP_MASKS,
+        ChessPieceKind::Knight => &KNIGHT_MASKS,
+        ChessPieceKind::Pawn => &PAWN_MASKS,
+    }
+}
+
+const fn mask_12x6(samples: &'static [u8]) -> SpriteMask {
+    SpriteMask {
+        width: W12 as u8,
+        height: H12 as u8,
+        samples,
+        threshold: MASK_THRESHOLD,
+    }
+}
+
+const fn mask_16x8(samples: &'static [u8]) -> SpriteMask {
+    SpriteMask {
+        width: W16 as u8,
+        height: H16 as u8,
+        samples,
+        threshold: MASK_THRESHOLD,
+    }
+}
+
+const fn parse_mask<const N: usize>(raw: &str) -> [u8; N] {
     let bytes = raw.as_bytes();
-    let mut out = [0u8; SPRITE_LEN];
+    let mut out = [0u8; N];
     let mut i = 0usize;
     let mut o = 0usize;
     while i < bytes.len() {
@@ -65,7 +88,7 @@ const fn parse_mask(raw: &str) -> [u8; SPRITE_LEN] {
         if b == b'\n' || b == b'\r' {
             continue;
         }
-        assert!(o < SPRITE_LEN, "sprite mask exceeds 32x32 pixels");
+        assert!(o < N, "sprite mask exceeds expected dimensions");
         out[o] = match b {
             b'.' => 0,
             b'1'..=b'9' => b - b'0',
@@ -74,6 +97,6 @@ const fn parse_mask(raw: &str) -> [u8; SPRITE_LEN] {
         };
         o += 1;
     }
-    assert!(o == SPRITE_LEN, "sprite mask must be exactly 32x32 pixels");
+    assert!(o == N, "sprite mask does not match expected dimensions");
     out
 }
