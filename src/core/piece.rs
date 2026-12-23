@@ -64,12 +64,29 @@ pub struct PieceView {
     pub ascii: char,
     /// Optional high-resolution sprite mask sampled into multi-cell quadrant sprites.
     pub sprite: Option<SpriteMask>,
+    /// Optional resolution-specific sprite masks matched by exact quadrant dimensions.
+    pub sprite_masks: &'static [SpriteMask],
     /// Human-readable piece name.
     pub name: &'static str,
     /// Whether the piece is in a promoted state.
     pub promoted: bool,
     /// Standard material point value for UI telemetry (`0` if unvalued).
     pub value: u16,
+}
+
+impl PieceView {
+    /// Selects an exact `2x2` quadrant mask for `(draw_w, draw_h)` or falls back to `sprite`.
+    #[inline]
+    pub fn sprite_for(&self, draw_w: u16, draw_h: u16) -> Option<SpriteMask> {
+        let target_w = draw_w.saturating_mul(2);
+        let target_h = draw_h.saturating_mul(2);
+        for mask in self.sprite_masks {
+            if mask.width as u16 == target_w && mask.height as u16 == target_h {
+                return Some(*mask);
+            }
+        }
+        self.sprite
+    }
 }
 
 /// Fundamental piece object contract implemented by concrete board-game pieces.
@@ -98,6 +115,12 @@ pub trait Piece: Copy + Eq + Send + Sync + 'static {
         None
     }
 
+    /// Returns optional resolution-specific sprite masks for exact quadrant sizes.
+    #[inline]
+    fn sprite_masks(&self) -> &'static [SpriteMask] {
+        &[]
+    }
+
     /// Returns the display name of this piece.
     fn name(&self) -> &'static str;
 
@@ -123,6 +146,7 @@ pub trait Piece: Copy + Eq + Send + Sync + 'static {
             unicode: self.symbol_unicode(),
             ascii: self.symbol_ascii(),
             sprite: self.sprite(),
+            sprite_masks: self.sprite_masks(),
             name: self.name(),
             promoted: self.is_promoted(),
             value: self.material_value(),
