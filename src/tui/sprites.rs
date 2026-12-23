@@ -2,13 +2,14 @@
 
 use crate::core::SpriteMask;
 
-use super::surface::{ScreenBuffer, Style};
+use super::surface::{Color, ScreenBuffer, Style};
 
 const QUADS: [char; 16] = [
     ' ', '▗', '▖', '▄', '▝', '▐', '▞', '▟', '▘', '▚', '▌', '▙', '▀', '▜', '▛', '█',
 ];
 
-/// Samples `mask` into `draw_w x draw_h` Unicode quadrant cells at `(x0, y0)` without allocating.
+/// Samples `mask` into `draw_w x draw_h` Unicode quadrant cells at `(x0, y0)` on `bg`.
+#[allow(clippy::too_many_arguments)]
 pub fn render_sprite(
     buf: &mut ScreenBuffer,
     mask: SpriteMask,
@@ -17,6 +18,7 @@ pub fn render_sprite(
     draw_w: u16,
     draw_h: u16,
     style: Style,
+    bg: Color,
 ) {
     if draw_w == 0 || draw_h == 0 || mask.width == 0 || mask.height == 0 {
         return;
@@ -32,6 +34,8 @@ pub fn render_sprite(
     let sw = mask.width as u64;
     let sh = mask.height as u64;
     let thresh = mask.threshold as u64;
+    let filled_style = style.with_bg(bg);
+    let empty_style = Style::plain().with_bg(bg);
 
     for row in 0..draw_h {
         let py_top = (row as u64) * 2;
@@ -59,7 +63,9 @@ pub fn render_sprite(
                 }
             }
             if bits != 0 {
-                buf.put(x0 + col, y0 + row, QUADS[bits], style);
+                buf.put(x0 + col, y0 + row, QUADS[bits], filled_style);
+            } else {
+                buf.put(x0 + col, y0 + row, ' ', empty_style);
             }
         }
     }

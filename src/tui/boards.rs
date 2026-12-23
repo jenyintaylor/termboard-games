@@ -10,6 +10,8 @@ use super::surface::{Color, ScreenBuffer, Style};
 use super::widgets::{ACCENT_FG, ALERT_FG, CURSOR_FG, GOOD_FG};
 
 const BLACK_PIECE_FG: Color = Color::Ansi(6);
+/// Muted dark charcoal background used to shade dark board squares.
+pub const DARK_SQUARE_BG: Color = Color::Indexed(236);
 
 /// Renders any cell-based board dynamically scaled to `layout.cell_w x layout.cell_h`.
 pub fn render_cell_board(buf: &mut ScreenBuffer, layout: &Layout, view: &RenderView<'_>) {
@@ -76,18 +78,7 @@ pub fn render_cell_board(buf: &mut ScreenBuffer, layout: &Layout, view: &RenderV
             let coord = Coord::new(board_r as u8, board_c as u8);
             let sq_x = origin_x + disp_c * stride_x;
             render_square(
-                buf,
-                view,
-                coord,
-                sq_x,
-                sq_y,
-                cw,
-                ch,
-                center_dx,
-                center_dy,
-                last_act,
-                check_sq,
-                layout.framed,
+                buf, view, coord, sq_x, sq_y, cw, ch, center_dx, center_dy, last_act, check_sq,
             );
         }
     }
@@ -117,9 +108,13 @@ fn render_square(
     center_dy: u16,
     last_act: Option<Action>,
     check_sq: Option<Coord>,
-    framed: bool,
 ) {
     let is_light = (coord.row + coord.col).is_multiple_of(2);
+    let sq_bg = if is_light {
+        Color::Default
+    } else {
+        DARK_SQUARE_BG
+    };
     let is_cursor = coord == view.cursor;
     let is_selected = view.selected == Some(coord);
     let is_check = check_sq == Some(coord);
@@ -131,11 +126,17 @@ fn render_square(
         .is_some_and(|a| a.origin_coord() == Some(coord) || a.target_coord() == Some(coord));
     let piece = view.game.board().piece_at_view(coord);
     let ascii = view.glyphs.is_ascii();
-    let dot_ch = if ascii { '.' } else { '·' };
+    let vis = SquareVisual {
+        cursor: is_cursor,
+        selected: is_selected,
+        check: is_check,
+        capture: is_target && piece.is_some(),
+        last: is_last,
+        ascii,
+        bg: sq_bg,
+    };
 
-    if !is_light && piece.is_none() && framed {
-        draw_dark_lattice(buf, sq_x, sq_y, cw, ch, center_dx, center_dy, dot_ch);
-    }
+    buf.fill_rect(sq_x, sq_y, cw, ch, ' ', Style::plain().with_bg(sq_bg));
 
     if let Some(pv) = piece {
         let use_sprite =
@@ -144,54 +145,54 @@ fn render_square(
             if let Some(mask) = pv.sprite {
                 let draw_w = (ch.saturating_mul(2)).min(cw);
                 let draw_x = sq_x + (cw - draw_w) / 2;
-                let pstyle = piece_style(pv, view.glyphs, is_check, is_selected, true);
-                render_sprite(buf, mask, draw_x, sq_y, draw_w, ch, pstyle);
+                let pstyle = piece_style(pv, view.glyphs, is_check, is_selected, true, sq_bg);
+                render_sprite(buf, mask, draw_x, sq_y, draw_w, ch, pstyle, sq_bg);
             }
         } else {
             let glyph = display_glyph(pv, view.glyphs);
-            let mut pstyle = piece_style(pv, view.glyphs, is_check, is_selected, false);
+            let mut pstyle = piece_style(pv, view.glyphs, is_check, is_selected, false, sq_bg);
             if cw < 3 {
                 if is_cursor {
-                    pstyle = pstyle.with_fg(CURSOR_FG).bold().reverse();
+                    pstyle = pstyle.with_fg(CURSOR_FG).with_bg(sq_bg).bold().reverse();
                 } else if is_selected {
-                    pstyle = pstyle.with_fg(GOOD_FG).bold().reverse();
+                    pstyle = pstyle.with_fg(GOOD_FG).with_bg(sq_bg).bold().reverse();
                 }
             }
             buf.put(sq_x + center_dx, sq_y + center_dy, glyph, pstyle);
         }
     } else if is_target {
         let marker = if ascii { '*' } else { '●' };
-        let mut tstyle = Style::plain().with_fg(GOOD_FG).bold();
+        let mut tstyle = Style::plain().with_fg(GOOD_FG).with_bg(sq_bg).bold();
         if cw < 3 && is_cursor {
-            tstyle = tstyle.reverse();
+            tstyle = tstyle.with_fg(CURSOR_FG).reverse();
         }
         buf.put(sq_x + center_dx, sq_y + center_dy, marker, tstyle);
-    } else if !framed {
-        let fill = if is_light { '.' } else { ':' };
-        let mut st = Style::plain().dim();
-        if is_cursor {
-            st = st.with_fg(CURSOR_FG).bold().reverse();
+    } else if cw < 3 {
+        let fill = if is_light { '.' } else { ' ' };
+        let st = if is_cursor {
+            Style::plain()
+                .with_fg(CURSOR_FG)
+                .with_bg(sq_bg)
+                .bold()
+                .reverse()
         } else if is_selected {
-            st = st.with_fg(GOOD_FG).bold().reverse();
-        }
+            Style::plain()
+                .with_fg(GOOD_FG)
+                .with_bg(sq_bg)
+                .bold()
+                .reverse()
+        } else if is_last {
+            Style::plain().with_fg(ACCENT_FG).with_bg(sq_bg).bold()
+        } else {
+            Style::plain().with_bg(sq_bg).dim()
+        };
         buf.put(sq_x + center_dx, sq_y + center_dy, fill, st);
     }
 
     if cw >= 3 {
-        draw_square_markers(
-            buf,
-            sq_x,
-            sq_y,
-            cw,
-            ch,
-            center_dy,
-            is_cursor,
-            is_selected,
-            is_check,
-            is_target && piece.is_some(),
-            is_last,
-            ascii,
-        );
+        draw_square_markers(buf, sq_x, sq_y, cw, ch, center_dy, vis);
+    } else if cw == 2 {
+        draw_compact_marker(buf, sq_x + 1, sq_y + center_dy, vis);
     }
 }
 
@@ -238,7 +239,14 @@ pub fn render_intersection_board(buf: &mut ScreenBuffer, layout: &Layout, view: 
             let (glyph, mut st) = if let Some(pv) = piece {
                 (
                     display_glyph(pv, view.glyphs),
-                    piece_style(pv, view.glyphs, is_check, is_selected, false),
+                    piece_style(
+                        pv,
+                        view.glyphs,
+                        is_check,
+                        is_selected,
+                        false,
+                        Color::Default,
+                    ),
                 )
             } else {
                 (cross, line_style)
@@ -314,34 +322,32 @@ fn draw_grid_frame(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_dark_lattice(
-    buf: &mut ScreenBuffer,
-    sq_x: u16,
-    sq_y: u16,
-    cw: u16,
-    ch: u16,
-    center_dx: u16,
-    center_dy: u16,
-    dot_ch: char,
-) {
-    let dim = Style::plain().dim();
-    if ch == 1 {
-        buf.put(sq_x + center_dx, sq_y + center_dy, dot_ch, dim);
-        return;
-    }
-    let lo = u16::from(cw >= 5);
-    let hi = cw.saturating_sub(lo);
-    for dy in 0..ch {
-        for dx in lo..hi {
-            if (dx + dy).is_multiple_of(2) {
-                buf.put(sq_x + dx, sq_y + dy, dot_ch, dim);
-            }
-        }
-    }
+#[derive(Copy, Clone)]
+struct SquareVisual {
+    cursor: bool,
+    selected: bool,
+    check: bool,
+    capture: bool,
+    last: bool,
+    ascii: bool,
+    bg: Color,
 }
 
-#[allow(clippy::too_many_arguments)]
+fn draw_compact_marker(buf: &mut ScreenBuffer, x: u16, y: u16, vis: SquareVisual) {
+    let (ch, fg) = if vis.check {
+        ('!', ALERT_FG)
+    } else if vis.capture {
+        ('x', ALERT_FG)
+    } else if vis.cursor {
+        ('<', CURSOR_FG)
+    } else if vis.last {
+        (if vis.ascii { '.' } else { '·' }, ACCENT_FG)
+    } else {
+        return;
+    };
+    buf.put(x, y, ch, Style::plain().with_fg(fg).with_bg(vis.bg).bold());
+}
+
 fn draw_square_markers(
     buf: &mut ScreenBuffer,
     sq_x: u16,
@@ -349,49 +355,44 @@ fn draw_square_markers(
     cw: u16,
     ch: u16,
     center_dy: u16,
-    is_cursor: bool,
-    is_selected: bool,
-    is_check: bool,
-    is_capture: bool,
-    is_last: bool,
-    ascii: bool,
+    vis: SquareVisual,
 ) {
-    let last_ch = if ascii { '.' } else { '·' };
-    if is_check {
-        let st = Style::plain().with_fg(ALERT_FG).bold();
+    let last_ch = if vis.ascii { '.' } else { '·' };
+    if vis.check {
+        let st = Style::plain().with_fg(ALERT_FG).with_bg(vis.bg).bold();
         if ch == 1 {
             buf.put(sq_x, sq_y, '!', st);
             buf.put(sq_x + cw - 1, sq_y, '!', st);
         } else {
             draw_corners(buf, sq_x, sq_y, cw, ch, '!', st);
         }
-    } else if is_selected {
-        let st = Style::plain().with_fg(GOOD_FG).bold();
+    } else if vis.selected {
+        let st = Style::plain().with_fg(GOOD_FG).with_bg(vis.bg).bold();
         for dy in 0..ch {
             buf.put(sq_x, sq_y + dy, '[', st);
             buf.put(sq_x + cw - 1, sq_y + dy, ']', st);
         }
-    } else if is_capture {
-        let st = Style::plain().with_fg(ALERT_FG).bold();
+    } else if vis.capture {
+        let st = Style::plain().with_fg(ALERT_FG).with_bg(vis.bg).bold();
         if ch == 1 {
             buf.put(sq_x, sq_y, '>', st);
             buf.put(sq_x + cw - 1, sq_y, '<', st);
         } else {
             draw_corners(buf, sq_x, sq_y, cw, ch, 'x', st);
         }
-    } else if is_last && !is_cursor {
-        let st = Style::plain().with_fg(ACCENT_FG);
+    } else if vis.last && !vis.cursor {
+        let st = Style::plain().with_fg(ACCENT_FG).with_bg(vis.bg).bold();
         if ch == 1 {
-            buf.put(sq_x, sq_y, '(', st.dim());
-            buf.put(sq_x + cw - 1, sq_y, ')', st.dim());
+            buf.put(sq_x, sq_y, '(', st);
+            buf.put(sq_x + cw - 1, sq_y, ')', st);
         } else {
             draw_corners(buf, sq_x, sq_y, cw, ch, last_ch, st);
         }
     }
 
-    if is_cursor {
-        let cs = Style::plain().with_fg(CURSOR_FG).bold();
-        if ch >= 3 {
+    if vis.cursor {
+        let cs = Style::plain().with_fg(CURSOR_FG).with_bg(vis.bg).bold();
+        if ch >= 3 && !vis.check && !vis.capture && !vis.selected {
             draw_corners(buf, sq_x, sq_y, cw, ch, '+', cs);
         }
         buf.put(sq_x, sq_y + center_dy, '[', cs);
@@ -441,17 +442,18 @@ fn piece_style(
     is_check: bool,
     is_selected: bool,
     is_sprite: bool,
+    sq_bg: Color,
 ) -> Style {
     if is_check {
-        return Style::plain().with_fg(ALERT_FG).bold();
+        return Style::plain().with_fg(ALERT_FG).with_bg(sq_bg).bold();
     }
     if is_selected {
-        let st = Style::plain().with_fg(GOOD_FG).bold();
+        let st = Style::plain().with_fg(GOOD_FG).with_bg(sq_bg).bold();
         return if is_sprite { st } else { st.reverse() };
     }
     match (glyphs, pv.side) {
-        (_, Side::First) => Style::plain().bold(),
-        (GlyphMode::Nerd, Side::Second) => Style::plain().with_fg(BLACK_PIECE_FG),
-        (_, Side::Second) => Style::plain(),
+        (_, Side::First) => Style::plain().with_bg(sq_bg).bold(),
+        (GlyphMode::Nerd, Side::Second) => Style::plain().with_fg(BLACK_PIECE_FG).with_bg(sq_bg),
+        (_, Side::Second) => Style::plain().with_bg(sq_bg),
     }
 }
