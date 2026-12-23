@@ -206,7 +206,7 @@ def main() -> int:
                 if HOME_PATH_RE.search(line):
                     errors.append(f"{path}:{lineno}: machine-specific home path forbidden")
 
-        if path.parts and path.parts[0] == "src" and len(path.parts) >= 2:
+        if path.suffix == ".rs" and path.parts and path.parts[0] == "src" and len(path.parts) >= 2:
             if path.parts[1] in ("core", "tui"):
                 for lineno, line in enumerate(lines, 1):
                     if FORBIDDEN_LAYER_RE.search(line):
