@@ -91,7 +91,6 @@ fn chess_engine_and_tui_steady_state_perform_zero_heap_allocations() {
     assert!(app.handle_key(KeyEvent::SelectConfirm));
     let after_select = app.render_diff_frame(100, 32).len();
     assert!(app.handle_key(KeyEvent::Up));
-    assert!(app.handle_key(KeyEvent::Up));
     let after_move_cursor = app.render_diff_frame(100, 32).len();
     let steady_unchanged = app.render_diff_frame(100, 32).len();
     let after = ALLOC_COUNT.load(Ordering::SeqCst);

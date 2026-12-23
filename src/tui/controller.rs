@@ -3,7 +3,10 @@
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use crate::core::{Action, Coord, Game, GameMode, InlineText, PromotionChoice, Side, TopologyKind};
+use crate::core::{
+    Action, ActionList, Coord, Game, GameMode, InlineText, PromotionChoice, Side, TopologyKind,
+    MAX_GAME_ACTIONS,
+};
 
 use super::app::{ActiveModal, SessionFactory, TuiApp, EVE_DELAY_STEP_MS, MAX_EVE_DELAY_MS};
 use super::input::KeyEvent;
@@ -85,7 +88,7 @@ impl<F: SessionFactory> TuiApp<F> {
                 let _ = write!(note, "EvE delay: {}ms", self.eve_delay_ms);
                 self.status_note = note;
             }
-            KeyEvent::Enter | KeyEvent::Digit(_) | KeyEvent::Char(_) | KeyEvent::CtrlC => {}
+            _ => {}
         }
         true
     }
@@ -116,8 +119,9 @@ impl<F: SessionFactory> TuiApp<F> {
     }
 
     fn clear_selection(&mut self) {
-        if self.selected.take().is_some() {
+        if let Some(origin) = self.selected.take() {
             self.legal_targets.clear();
+            self.cursor = origin;
             self.set_note("Selection cleared");
         }
     }
@@ -129,12 +133,18 @@ impl<F: SessionFactory> TuiApp<F> {
         } else {
             (dr_screen, dc_screen)
         };
+        if self.selected.is_some() {
+            let mut targets = [Coord::new(0, 0); MAX_GAME_ACTIONS];
+            let count = collect_unique_targets(&self.legal_targets, &mut targets);
+            if let Some(next) = pick_target_in_direction(&targets[..count], self.cursor, dr, dc) {
+                self.cursor = next;
+            }
+            return;
+        }
         let nr = (self.cursor.row as i16 + dr).clamp(0, geom.rows as i16 - 1) as u8;
         let nc = (self.cursor.col as i16 + dc).clamp(0, geom.cols as i16 - 1) as u8;
         self.cursor = Coord::new(nr, nc);
-        if self.selected.is_none() {
-            self.status_note.clear();
-        }
+        self.status_note.clear();
     }
 
     fn handle_space(&mut self) {
@@ -170,9 +180,11 @@ impl<F: SessionFactory> TuiApp<F> {
         self.session
             .game()
             .legal_targets_from(self.cursor, &mut self.legal_targets);
+        let mut unique = [Coord::new(0, 0); MAX_GAME_ACTIONS];
+        let unique_count = collect_unique_targets(&self.legal_targets, &mut unique);
         let sq = format_coord(self.cursor, rows);
         let mut note = InlineText::<96>::new();
-        if self.legal_targets.is_empty() {
+        if unique_count == 0 {
             let side_label = self
                 .session
                 .game()
@@ -185,11 +197,12 @@ impl<F: SessionFactory> TuiApp<F> {
             );
         } else {
             self.selected = Some(self.cursor);
+            self.cursor = unique[0];
             let _ = write!(
                 note,
                 "Selected {} ({} legal) — hjkl + Space to act, u to unselect",
                 sq.as_str(),
-                self.legal_targets.len()
+                unique_count
             );
         }
         self.status_note = note;
@@ -304,6 +317,44 @@ impl<F: SessionFactory> TuiApp<F> {
             self.status_note = note;
         }
     }
+}
+
+fn collect_unique_targets(
+    actions: &ActionList<MAX_GAME_ACTIONS>,
+    out: &mut [Coord; MAX_GAME_ACTIONS],
+) -> usize {
+    let mut len = 0usize;
+    for action in actions.iter() {
+        let Some(coord) = action.target_coord() else {
+            continue;
+        };
+        if !out[..len].contains(&coord) {
+            out[len] = coord;
+            len += 1;
+        }
+    }
+    len
+}
+
+fn pick_target_in_direction(targets: &[Coord], current: Coord, dr: i16, dc: i16) -> Option<Coord> {
+    let mut best: Option<(Coord, (i16, i16, u8, u8))> = None;
+    for &cand in targets {
+        if cand == current {
+            continue;
+        }
+        let dy = cand.row as i16 - current.row as i16;
+        let dx = cand.col as i16 - current.col as i16;
+        let primary = dy * dr + dx * dc;
+        if primary <= 0 {
+            continue;
+        }
+        let perp = (dy * dc - dx * dr).abs();
+        let score = (perp, primary, cand.row, cand.col);
+        if best.is_none_or(|(_, best_score)| score < best_score) {
+            best = Some((cand, score));
+        }
+    }
+    best.map(|(coord, _)| coord)
 }
 
 pub(crate) fn default_cursor(game: &dyn Game, flipped: bool) -> Coord {

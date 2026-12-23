@@ -54,8 +54,8 @@ impl SessionFactory for ChessFactory {
 }
 
 #[test]
-fn decode_bytes_maps_vim_arrows_space_unselect_and_modifiers() {
-    let input = b"hjkl u\x1b[A\x1b[B\x1b[C\x1b[Dmpn[]fr?q\x03\x1b";
+fn decode_bytes_maps_vim_arrows_focus_space_unselect_and_modifiers() {
+    let input = b"hjklHJKL u\x1b[A\x1b[B\x1b[C\x1b[Dmpn[]fr?q\x03\x1b";
     let mut out = [KeyEvent::Escape; 32];
     let n = decode_bytes(input, &mut out);
     assert_eq!(
@@ -65,6 +65,10 @@ fn decode_bytes_maps_vim_arrows_space_unselect_and_modifiers() {
             KeyEvent::Down,
             KeyEvent::Up,
             KeyEvent::Right,
+            KeyEvent::FocusLeft,
+            KeyEvent::FocusDown,
+            KeyEvent::FocusUp,
+            KeyEvent::FocusRight,
             KeyEvent::SelectConfirm,
             KeyEvent::Unselect,
             KeyEvent::Up,
@@ -105,19 +109,20 @@ fn vim_hjkl_space_select_u_unselect_and_space_confirm_flow() {
 
     app.handle_key(KeyEvent::SelectConfirm);
     assert_eq!(app.selected(), Some(Coord::new(6, 4)));
+    assert_eq!(app.cursor(), Coord::new(5, 4));
 
     app.handle_key(KeyEvent::Unselect);
     assert_eq!(app.selected(), None);
+    assert_eq!(app.cursor(), Coord::new(6, 4));
 
     app.handle_key(KeyEvent::SelectConfirm);
+    assert_eq!(app.cursor(), Coord::new(5, 4));
     app.handle_key(KeyEvent::Up);
+    assert_eq!(app.cursor(), Coord::new(4, 4));
     app.handle_key(KeyEvent::Up);
-    app.handle_key(KeyEvent::Up);
-    app.handle_key(KeyEvent::SelectConfirm);
-    assert_eq!(app.session().game().ply_count(), 0);
-    assert_eq!(app.selected(), Some(Coord::new(6, 4)));
-
-    app.handle_key(KeyEvent::Down);
+    assert_eq!(app.cursor(), Coord::new(4, 4));
+    app.handle_key(KeyEvent::Left);
+    assert_eq!(app.cursor(), Coord::new(4, 4));
     app.handle_key(KeyEvent::SelectConfirm);
     assert_eq!(app.session().game().ply_count(), 1);
     assert_eq!(app.selected(), None);
@@ -149,11 +154,16 @@ fn promotion_picker_supports_keyboard_underpromotion_and_cancel() {
     assert_eq!(app.cursor(), Coord::new(1, 0));
 
     app.handle_key(KeyEvent::SelectConfirm);
-    app.handle_key(KeyEvent::Up);
+    assert_eq!(app.cursor(), Coord::new(0, 0));
     app.handle_key(KeyEvent::SelectConfirm);
     assert_eq!(app.session().game().ply_count(), 0);
 
     app.handle_key(KeyEvent::Unselect);
+    assert_eq!(app.cursor(), Coord::new(0, 0));
+    app.handle_key(KeyEvent::Unselect);
+    assert_eq!(app.selected(), None);
+    assert_eq!(app.cursor(), Coord::new(1, 0));
+    app.handle_key(KeyEvent::SelectConfirm);
     app.handle_key(KeyEvent::SelectConfirm);
     app.handle_key(KeyEvent::Digit(4));
     assert_eq!(app.session().game().ply_count(), 1);

@@ -11,6 +11,14 @@ pub enum KeyEvent {
     Up,
     /// Move cursor right (`l` or Right Arrow).
     Right,
+    /// Move focus left (`H`).
+    FocusLeft,
+    /// Move focus down (`J`).
+    FocusDown,
+    /// Move focus up (`K`).
+    FocusUp,
+    /// Move focus right (`L`).
+    FocusRight,
     /// Select piece under cursor or confirm target action (`Space`).
     SelectConfirm,
     /// Clear current piece selection (`u`).
@@ -21,13 +29,13 @@ pub enum KeyEvent {
     Enter,
     /// Open the 3-mode selector (`m`).
     ModeMenu,
-    /// Pause or resume autonomous agent play (`p`).
+    /// Pause or resume autonomous engine play (`p`).
     TogglePause,
-    /// Single-step one agent move while paused (`n`).
+    /// Single-step one engine move while paused (`n`).
     StepAgent,
-    /// Increase AvA delay (`[`).
+    /// Increase EvE delay (`[`).
     Slower,
-    /// Decrease AvA delay (`]`).
+    /// Decrease EvE delay (`]`).
     Faster,
     /// Flip board orientation (`f`).
     FlipBoard,
@@ -89,10 +97,14 @@ pub fn decode_bytes(bytes: &[u8], out: &mut [KeyEvent]) -> usize {
             0x03 => Some(KeyEvent::CtrlC),
             b'\r' | b'\n' => Some(KeyEvent::Enter),
             b' ' => Some(KeyEvent::SelectConfirm),
-            b'h' | b'H' => Some(KeyEvent::Left),
-            b'j' | b'J' => Some(KeyEvent::Down),
-            b'k' | b'K' => Some(KeyEvent::Up),
-            b'l' | b'L' => Some(KeyEvent::Right),
+            b'h' => Some(KeyEvent::Left),
+            b'j' => Some(KeyEvent::Down),
+            b'k' => Some(KeyEvent::Up),
+            b'l' => Some(KeyEvent::Right),
+            b'H' => Some(KeyEvent::FocusLeft),
+            b'J' => Some(KeyEvent::FocusDown),
+            b'K' => Some(KeyEvent::FocusUp),
+            b'L' => Some(KeyEvent::FocusRight),
             b'u' | b'U' => Some(KeyEvent::Unselect),
             b'm' | b'M' => Some(KeyEvent::ModeMenu),
             b'p' | b'P' => Some(KeyEvent::TogglePause),

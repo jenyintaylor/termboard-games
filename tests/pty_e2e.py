@@ -180,7 +180,7 @@ class PtySession:
 
 
 def test_hvh_vim_controls_and_teardown() -> None:
-    """Verify hjkl movement, Space select, u unselect, illegal target reject, and e4 move."""
+    """Verify hjkl navigation, restricted targets, u origin restore, and e4 move."""
     sess = PtySession(["--mode", "hvh"], 100, 32)
     sess.wait_for("termchess | Chess | HvH")
     sess.wait_for("Cursor: e2 (White Pawn)")
@@ -193,9 +193,6 @@ def test_hvh_vim_controls_and_teardown() -> None:
     sess.wait_for("Cursor: e2 (White Pawn)")
 
     sess.send(b" kkk ")
-    sess.wait_for("Illegal target e5 for e2")
-
-    sess.send(b"j ")
     sess.wait_for("1. e4")
     sess.wait_for("Black to move")
 
@@ -213,9 +210,9 @@ def test_promotion_over_pty() -> None:
     sess.wait_for("termchess | Chess | HvH")
 
     sess.send(b"hhhhkkkkk ")
-    sess.wait_for("Selected a7")
+    sess.wait_for("Selected a7 (1 legal)")
 
-    sess.send(b"k ")
+    sess.send(b" ")
     sess.wait_for("PROMOTE PIECE")
 
     sess.send(b"r")
@@ -232,7 +229,7 @@ def test_evh_human_move_and_engine_reply() -> None:
         32,
     )
     sess.wait_for("EvH (You: White)")
-    sess.send(b" kk ")
+    sess.send(b" k ")
     sess.wait_for("1. e4")
     sess.wait_for("Engine d", timeout=4.0)
     sess.wait_for("White to move", timeout=4.0)
