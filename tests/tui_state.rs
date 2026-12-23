@@ -216,17 +216,24 @@ fn renderer_handles_large_medium_tiny_and_too_small_viewports_cleanly() {
         34,
     );
 
-    for &(w, h) in &[(130, 42), (100, 32), (80, 24), (44, 14), (24, 12), (20, 8)] {
+    for &(w, h) in &[
+        (160, 50),
+        (130, 42),
+        (100, 32),
+        (80, 24),
+        (30, 21),
+        (44, 14),
+        (24, 12),
+        (20, 8),
+    ] {
         let out = app.render_snapshot(w, h);
         let text = String::from_utf8_lossy(out);
         assert!(!text.is_empty());
-        if w < 24 || h < 12 {
-            assert!(text.contains("Too small"));
-        } else if w < 28 {
-            assert!(text.contains("Chess | HvH"));
-            assert!(text.contains("e2: White Pawn"));
+        if w < 30 || h < 21 {
+            assert!(text.contains("Too small"), "expected Too small at {w}x{h}");
+            assert!(text.contains("Min 30x21"), "expected Min 30x21 at {w}x{h}");
         } else {
-            assert!(text.contains("termchess"));
+            assert!(text.contains("termchess"), "expected header at {w}x{h}");
         }
     }
 
@@ -234,18 +241,18 @@ fn renderer_handles_large_medium_tiny_and_too_small_viewports_cleanly() {
     let xl = compute_layout_for(130, 42, 8, 8, false).expect("130x42 fits");
     let lg = compute_layout_for(100, 32, 8, 8, false).expect("100x32 fits");
     let md = compute_layout_for(80, 24, 8, 8, false).expect("80x24 fits");
-    let sm = compute_layout_for(44, 14, 8, 8, false).expect("44x14 fits");
-    let xs = compute_layout_for(24, 12, 8, 8, false).expect("24x12 fits");
-    assert!(compute_layout_for(23, 12, 8, 8, false).is_none());
-    assert!(compute_layout_for(24, 11, 8, 8, false).is_none());
-    assert!(xxl.framed && xxl.cell_w == 12 && xxl.cell_h == 5);
-    assert!(xl.framed && xl.cell_w == 10 && xl.cell_h == 4);
-    assert!(!lg.grid_lines && lg.framed && lg.cell_w == 8 && lg.cell_h == 3);
-    assert!(md.grid_lines && md.cell_w == 5 && md.cell_h == 1);
-    assert!(!sm.grid_lines && sm.framed && sm.cell_w == 4 && sm.cell_h == 1);
-    assert!(!xs.framed && xs.cell_w == 2 && xs.cell_h == 1);
-    assert!(xxl.board_w > xl.board_w && xl.board_w > lg.board_w && lg.board_w > md.board_w);
-    assert!(md.board_w > sm.board_w && sm.board_w > xs.board_w);
+    let min = compute_layout_for(30, 21, 8, 8, false).expect("30x21 fits");
+    assert!(compute_layout_for(29, 21, 8, 8, false).is_none());
+    assert!(compute_layout_for(30, 20, 8, 8, false).is_none());
+    assert!(compute_layout_for(44, 14, 8, 8, false).is_none());
+    assert!(compute_layout_for(24, 12, 8, 8, false).is_none());
+    assert!(xxl.grid_lines && xxl.cell_h == 4 && xxl.cell_w == 10);
+    assert!(xl.grid_lines && xl.cell_h == 3 && xl.cell_w == 8);
+    assert!(lg.grid_lines && lg.cell_h == 2 && lg.cell_w == 5);
+    assert!(md.grid_lines && md.cell_h == 1 && md.cell_w == 5);
+    assert!(min.grid_lines && min.cell_h == 1 && min.cell_w == 2);
+    assert!(xxl.board_w > xl.board_w && xl.board_w > lg.board_w && lg.board_w > min.board_w);
+    assert!(md.board_w > min.board_w);
 }
 
 #[test]

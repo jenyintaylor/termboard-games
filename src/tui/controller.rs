@@ -15,8 +15,8 @@ impl<F: SessionFactory> TuiApp<F> {
         if key == KeyEvent::CtrlC {
             return false;
         }
-        if self.viewport_too_small && key == KeyEvent::Quit {
-            return false;
+        if self.viewport_too_small {
+            return key != KeyEvent::Quit;
         }
 
         self.dirty = true;

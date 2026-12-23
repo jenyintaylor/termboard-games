@@ -292,18 +292,18 @@ def test_live_resize_and_small_viewport() -> None:
     sess.resize(80, 24)
     sess.wait_for("termchess | Chess | HvH")
 
+    sess.resize(30, 21)
+    sess.wait_for("Chess | HvH")
+
     sess.resize(44, 14)
-    sess.wait_for("termchess")
+    sess.wait_for("Too small: 44x14")
+    sess.wait_for("Min 30x21")
 
     sess.resize(24, 12)
-    sess.wait_for("Chess | HvH")
-    sess.wait_for("e2: White Pawn")
+    sess.wait_for("Too small: 24x12")
 
-    sess.resize(20, 9)
-    sess.wait_for("Too small: 20x9")
-
-    sess.resize(100, 32)
-    sess.wait_for("Cursor: e2 (White Pawn)")
+    sess.resize(20, 8)
+    sess.wait_for("Too small: 20x8")
     sess.close_and_verify()
 
 

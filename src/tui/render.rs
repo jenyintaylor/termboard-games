@@ -130,7 +130,14 @@ pub fn render_ui(buf: &mut ScreenBuffer, view: &RenderView<'_>) {
 
     let Some(layout) = compute_layout(w, h, geom.rows as u16, geom.cols as u16, is_intersections)
     else {
-        render_too_small(buf, w, h, geom.rows as u16, geom.cols as u16);
+        render_too_small(
+            buf,
+            w,
+            h,
+            geom.rows as u16,
+            geom.cols as u16,
+            is_intersections,
+        );
         return;
     };
 
@@ -164,20 +171,31 @@ pub fn render_ui(buf: &mut ScreenBuffer, view: &RenderView<'_>) {
 
 const MAX_CELL_H: u16 = 12;
 
-fn min_viewport_for(rows: u16, cols: u16) -> (u16, u16) {
-    let min_w = (3 + cols.saturating_mul(2) + 2).max(24);
-    let min_h = (1 + rows + 1 + 2).max(12);
-    (min_w, min_h)
+fn min_viewport_for(rows: u16, cols: u16, is_intersections: bool) -> (u16, u16) {
+    if is_intersections {
+        let min_w = (3 + cols.saturating_mul(2) + 2).max(24);
+        let min_h = (rows + 1 + 3).max(12);
+        (min_w, min_h)
+    } else {
+        let min_bw = 3 + 1 + cols.saturating_mul(3);
+        let min_bh = 1 + rows.saturating_mul(2) + 1;
+        ((min_bw + 2).max(24), (min_bh + 3).max(12))
+    }
 }
 
 fn compute_layout(w: u16, h: u16, rows: u16, cols: u16, is_intersections: bool) -> Option<Layout> {
-    let (min_w, min_h) = min_viewport_for(rows, cols);
+    let (min_w, min_h) = min_viewport_for(rows, cols, is_intersections);
     if w < min_w || h < min_h || rows == 0 || cols == 0 {
         return None;
     }
 
     let header_h = 1u16;
-    let bottom_h = if h >= rows + 7 { 3 } else { 2 };
+    let min_full_h = if is_intersections {
+        rows + 7
+    } else {
+        1 + 3 + 1 + rows.saturating_mul(2) + 1
+    };
+    let bottom_h = if h >= min_full_h { 3 } else { 2 };
     let avail_w = w.saturating_sub(2);
     let avail_h = h.saturating_sub(header_h + bottom_h);
 
@@ -195,40 +213,37 @@ fn compute_layout(w: u16, h: u16, rows: u16, cols: u16, is_intersections: bool) 
         return None;
     }
 
-    let max_ch = (avail_h.saturating_sub(3) / rows).min(MAX_CELL_H);
+    let max_ch = (avail_h.saturating_sub(2) / rows)
+        .saturating_sub(1)
+        .min(MAX_CELL_H);
     for ch in (3..=max_ch).rev() {
         let sprite_w = ch.saturating_mul(2);
         let gutter_w = sprite_w + 2;
-        for &(cw, grid_lines) in &[
-            (gutter_w, true),
-            (gutter_w, false),
-            (sprite_w, true),
-            (sprite_w, false),
-        ] {
-            let (bw, bh) = cell_board_dims(rows, cols, cw, ch, true, grid_lines);
+        for cw in [gutter_w, sprite_w] {
+            let (bw, bh) = cell_board_dims(rows, cols, cw, ch);
             if bw <= avail_w && bh <= avail_h {
                 return Some(make_layout(
-                    w, header_h, avail_h, bw, bh, cw, ch, true, grid_lines,
+                    w, header_h, avail_h, bw, bh, cw, ch, true, true,
                 ));
             }
         }
     }
 
     let compact_candidates = [
-        (5u16, 1u16, true, true),
-        (4, 1, true, true),
-        (3, 1, true, true),
-        (5, 1, true, false),
-        (4, 1, true, false),
-        (3, 1, true, false),
-        (2, 1, false, false),
+        (5u16, 2u16),
+        (4, 2),
+        (3, 2),
+        (2, 2),
+        (5, 1),
+        (4, 1),
+        (3, 1),
+        (2, 1),
     ];
-
-    for &(cw, ch, framed, grid_lines) in &compact_candidates {
-        let (bw, bh) = cell_board_dims(rows, cols, cw, ch, framed, grid_lines);
+    for &(cw, ch) in &compact_candidates {
+        let (bw, bh) = cell_board_dims(rows, cols, cw, ch);
         if bw <= avail_w && bh <= avail_h {
             return Some(make_layout(
-                w, header_h, avail_h, bw, bh, cw, ch, framed, grid_lines,
+                w, header_h, avail_h, bw, bh, cw, ch, true, true,
             ));
         }
     }
@@ -236,21 +251,8 @@ fn compute_layout(w: u16, h: u16, rows: u16, cols: u16, is_intersections: bool) 
 }
 
 #[inline]
-const fn cell_board_dims(
-    rows: u16,
-    cols: u16,
-    cw: u16,
-    ch: u16,
-    framed: bool,
-    grid_lines: bool,
-) -> (u16, u16) {
-    if grid_lines {
-        (3 + 1 + cols * (cw + 1), 1 + rows * (ch + 1) + 1)
-    } else if framed {
-        (3 + 2 + cols * cw, 2 + rows * ch + 1)
-    } else {
-        (3 + cols * cw, rows * ch + 1)
-    }
+const fn cell_board_dims(rows: u16, cols: u16, cw: u16, ch: u16) -> (u16, u16) {
+    (3 + 1 + cols * (cw + 1), 1 + rows * (ch + 1) + 1)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -281,8 +283,15 @@ const fn make_layout(
     }
 }
 
-fn render_too_small(buf: &mut ScreenBuffer, w: u16, h: u16, rows: u16, cols: u16) {
-    let (min_w, min_h) = min_viewport_for(rows, cols);
+fn render_too_small(
+    buf: &mut ScreenBuffer,
+    w: u16,
+    h: u16,
+    rows: u16,
+    cols: u16,
+    is_intersections: bool,
+) {
+    let (min_w, min_h) = min_viewport_for(rows, cols, is_intersections);
     let mut msg = InlineText::<40>::new();
     let _ = write!(msg, "Too small: {}x{}", w, h);
     let mut hint = InlineText::<40>::new();
