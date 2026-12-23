@@ -7,5 +7,5 @@
 .DS_Store
 __pycache__/
 *.pyc
-.agents/harness2/runs/
+.agents/h2o/runs/
 .runtime/
