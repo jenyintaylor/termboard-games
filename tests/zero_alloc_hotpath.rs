@@ -16,6 +16,10 @@ use termchess::go::{
     generate_legal_actions, score_board, GoAgent, GoBoard, GoGame, GoSize, DEFAULT_KOMI_HALVES,
     MAX_BOARD_CELLS,
 };
+use termchess::shogi::{
+    format_shogi_action, generate_legal_actions as generate_shogi_actions, in_check,
+    is_square_attacked, ShogiAgent, ShogiBoard, ShogiGame,
+};
 use termchess::tui::{
     Color, GlyphMode, KeyEvent, ScreenBuffer, SessionFactory, Style, TuiApp, TuiConfig,
 };
@@ -169,6 +173,7 @@ fn chess_engine_and_tui_steady_state_perform_zero_heap_allocations() {
     );
 
     assert_go_hotpaths_perform_zero_heap_allocations();
+    assert_shogi_hotpaths_perform_zero_heap_allocations();
 }
 
 fn assert_go_hotpaths_perform_zero_heap_allocations() {
@@ -215,5 +220,48 @@ fn assert_go_hotpaths_perform_zero_heap_allocations() {
         go_after - go_before,
         0,
         "expected zero heap allocations in Go legal movegen, placement/capture, scoring, and GoAgent search"
+    );
+}
+
+fn assert_shogi_hotpaths_perform_zero_heap_allocations() {
+    let sfen = "lnsgk2nl/1r4gs1/p1ppp2pp/1p4p2/7P1/2P6/PP1PP+b2P/1+R5S1/LNSGK1GNL b BP2p 15";
+    let game = ShogiGame::from_sfen(sfen).expect("valid shogi SFEN");
+    let mut shogi_moves = ActionList::<MAX_GAME_ACTIONS>::new();
+    let mut scratch: ShogiBoard = *game.board_ref();
+    let mut shogi_agent = ShogiAgent::new(
+        "ZeroAllocShogi",
+        Side::First,
+        SearchLimits {
+            max_depth: 3,
+            max_time_ms: 250,
+            max_nodes: 3_000,
+        },
+        2,
+    );
+    let cancel = AtomicBool::new(false);
+
+    let shogi_before = ALLOC_COUNT.load(Ordering::SeqCst);
+    game.legal_actions_into(&mut shogi_moves);
+    generate_shogi_actions(&mut scratch, &mut shogi_moves);
+    let checked = in_check(&scratch, Side::First);
+    let attacked = is_square_attacked(&scratch, Coord::new(4, 4), Side::Second);
+    let first = shogi_moves.get(0).expect("shogi move present");
+    let notation = format_shogi_action(&scratch, first, &shogi_moves);
+    let undo = scratch.make_move(first).expect("shogi make_move");
+    scratch.unmake_move(undo);
+    let decision = shogi_agent
+        .choose_action(&game, &cancel)
+        .expect("ShogiAgent decision");
+    let shogi_after = ALLOC_COUNT.load(Ordering::SeqCst);
+
+    assert!(!checked);
+    let _ = attacked;
+    assert!(shogi_moves.len() > 80);
+    assert!(!notation.is_empty());
+    assert!(decision.stats.nodes > 0);
+    assert_eq!(
+        shogi_after - shogi_before,
+        0,
+        "expected zero heap allocations in Shogi legal movegen/dropgen, make/unmake, attack/check, notation, and ShogiAgent search"
     );
 }
