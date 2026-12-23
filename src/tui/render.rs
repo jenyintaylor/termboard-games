@@ -41,7 +41,7 @@ pub enum RenderModal<'a> {
     None,
     /// Inline promotion choice picker.
     Promotion(&'a [PromotionChoice]),
-    /// Three-mode switcher (`HvH`, `AvH`, `AvA`).
+    /// Three-mode switcher (`HvH`, `EvH`, `EvE`).
     ModeSelect,
     /// Full keybindings help overlay.
     Help,
@@ -67,13 +67,13 @@ pub struct RenderView<'a> {
     pub flipped: bool,
     /// Active glyph rendering mode (Nerd Font, Unicode, or ASCII).
     pub glyphs: GlyphMode,
-    /// Whether an agent search is actively running.
+    /// Whether an engine search is actively running.
     pub agent_thinking: bool,
-    /// Whether `AvA` autonomous stepping is paused.
-    pub ava_paused: bool,
-    /// Configured inter-move delay for `AvA` mode in milliseconds.
-    pub ava_delay_ms: u64,
-    /// Telemetry from the most recent completed agent move.
+    /// Whether `EvE` autonomous stepping is paused.
+    pub eve_paused: bool,
+    /// Configured inter-move delay for `EvE` mode in milliseconds.
+    pub eve_delay_ms: u64,
+    /// Telemetry from the most recent completed engine move.
     pub last_stats: Option<SearchStats>,
     /// Transient single-line status message.
     pub status_note: &'a str,
@@ -344,8 +344,8 @@ fn format_header_status(view: &RenderView<'_>) -> (InlineText<48>, Color) {
     match game.status() {
         GameStatus::InProgress => {
             let label = game.side_label(game.side_to_move());
-            if view.mode == GameMode::AvA && view.ava_paused {
-                let _ = write!(out, "AvA PAUSED ({})", label);
+            if view.mode == GameMode::EvE && view.eve_paused {
+                let _ = write!(out, "EvE PAUSED ({})", label);
                 (out, WARN_FG)
             } else if view.agent_thinking {
                 let _ = write!(out, "{} thinking...", label);

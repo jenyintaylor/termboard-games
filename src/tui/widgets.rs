@@ -189,7 +189,7 @@ fn render_meta_line(buf: &mut ScreenBuffer, x: u16, y: u16, max_w: u16, view: &R
         let abs_cp = stats.score_cp.unsigned_abs();
         let _ = write!(
             left,
-            "  | AI d{} {}n {}{}.{:02} {}ms",
+            "  | Engine d{} {}n {}{}.{:02} {}ms",
             stats.depth,
             stats.nodes,
             sign,
@@ -199,9 +199,9 @@ fn render_meta_line(buf: &mut ScreenBuffer, x: u16, y: u16, max_w: u16, view: &R
         );
     }
 
-    if view.mode == GameMode::AvA {
-        let state = if view.ava_paused { "paused" } else { "run" };
-        let _ = write!(left, "  | AvA {} {}ms", state, view.ava_delay_ms);
+    if view.mode == GameMode::EvE {
+        let state = if view.eve_paused { "paused" } else { "run" };
+        let _ = write!(left, "  | EvE {} {}ms", state, view.eve_delay_ms);
     }
 
     let dim = Style::plain().dim();
@@ -278,7 +278,7 @@ pub fn render_promotion_modal(
     );
 }
 
-/// Renders the three-mode selector overlay (`HvH`, `AvH`, `AvA`).
+/// Renders the three-mode selector overlay (`HvH`, `EvH`, `EvE`).
 pub fn render_mode_modal(
     buf: &mut ScreenBuffer,
     w: u16,
@@ -298,25 +298,25 @@ pub fn render_mode_modal(
     buf.draw_box(x, y, mw, mh, "SELECT MODE", border, border.bold(), ascii);
 
     let mut lbl2 = InlineText::<44>::new();
-    let _ = write!(lbl2, "[2] AvH - Human ({}) vs Agent", first_label);
+    let _ = write!(lbl2, "[2] EvH - Human ({}) vs Engine", first_label);
     let mut lbl3 = InlineText::<44>::new();
-    let _ = write!(lbl3, "[3] AvH - Agent vs Human ({})", second_label);
+    let _ = write!(lbl3, "[3] EvH - Engine vs Human ({})", second_label);
 
     let entries = [
         (GameMode::HvH, "[1] HvH - Human vs Human"),
         (
-            GameMode::AvH {
+            GameMode::EvH {
                 human_side: Side::First,
             },
             lbl2.as_str(),
         ),
         (
-            GameMode::AvH {
+            GameMode::EvH {
                 human_side: Side::Second,
             },
             lbl3.as_str(),
         ),
-        (GameMode::AvA, "[4] AvA - Agent vs Agent"),
+        (GameMode::EvE, "[4] EvE - Engine vs Engine"),
     ];
     for (i, (mode, label)) in entries.iter().enumerate() {
         let st = if *mode == current {
@@ -350,9 +350,9 @@ pub fn render_help_modal(buf: &mut ScreenBuffer, w: u16, h: u16, ascii: bool) {
         "hjkl / Arrows : Move cursor",
         "Space         : Select piece / Confirm move",
         "u / Esc       : Unselect / Close dialog",
-        "m             : Switch mode (HvH/AvH/AvA)",
-        "p / n         : Pause or step AvA play",
-        "[ / ]         : Slower / faster AvA delay",
+        "m             : Switch mode (HvH/EvH/EvE)",
+        "p / n         : Pause or step EvE play",
+        "[ / ]         : Slower / faster EvE delay",
         "f / r         : Flip board / Restart match",
         "? / q / C-c   : Toggle help / Quit",
     ];

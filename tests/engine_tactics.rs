@@ -1,4 +1,4 @@
-//! Tactical accuracy, cancellation latency, TT memory bounds, and full AvA engine tests.
+//! Tactical accuracy, cancellation latency, TT memory bounds, and full EvE engine tests.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -141,11 +141,11 @@ fn agent_vs_agent_match_plays_legal_moves_and_terminates_cleanly() {
         max_time_ms: 80,
         max_nodes: 8_000,
     };
-    let white = Box::new(ChessAgent::new("Agent-W", Side::First, limits, 2));
-    let black = Box::new(ChessAgent::new("Agent-B", Side::Second, limits, 2));
+    let white = Box::new(ChessAgent::new("Engine-W", Side::First, limits, 2));
+    let black = Box::new(ChessAgent::new("Engine-B", Side::Second, limits, 2));
     let game =
         Box::new(ChessGame::from_fen("6k1/5ppp/8/8/8/8/5PPP/3Q2K1 w - - 0 1").expect("valid FEN"));
-    let mut session = MatchSession::new(game, white, black, GameMode::AvA);
+    let mut session = MatchSession::new(game, white, black, GameMode::EvE);
     let cancel = AtomicBool::new(false);
 
     let mut plies = 0usize;

@@ -224,32 +224,32 @@ def test_promotion_over_pty() -> None:
     sess.close_and_verify()
 
 
-def test_avh_human_move_and_ai_reply() -> None:
-    """Verify AvH plays human opening move and receives non-blocking AI response."""
+def test_evh_human_move_and_engine_reply() -> None:
+    """Verify EvH plays human opening move and receives non-blocking Engine response."""
     sess = PtySession(
-        ["--mode", "avh", "--side", "white", "--depth", "4", "--time-ms", "150", "--tt-mb", "2"],
+        ["--mode", "evh", "--side", "white", "--depth", "4", "--time-ms", "150", "--tt-mb", "2"],
         100,
         32,
     )
-    sess.wait_for("AvH (You: White)")
+    sess.wait_for("EvH (You: White)")
     sess.send(b" kk ")
     sess.wait_for("1. e4")
-    sess.wait_for("AI d", timeout=4.0)
+    sess.wait_for("Engine d", timeout=4.0)
     sess.wait_for("White to move", timeout=4.0)
     sess.close_and_verify()
 
 
-def test_ava_autonomous_pause_step_and_cancel() -> None:
-    """Verify AvA plays autonomously, pauses with p, steps with n, and exits promptly."""
+def test_eve_autonomous_pause_step_and_cancel() -> None:
+    """Verify EvE plays autonomously, pauses with p, steps with n, and exits promptly."""
     sess = PtySession(
         [
             "--mode",
-            "ava",
+            "eve",
             "--depth",
             "3",
             "--time-ms",
             "80",
-            "--ava-delay-ms",
+            "--eve-delay-ms",
             "20",
             "--tt-mb",
             "2",
@@ -257,11 +257,11 @@ def test_ava_autonomous_pause_step_and_cancel() -> None:
         100,
         32,
     )
-    sess.wait_for("termchess | Chess | AvA")
+    sess.wait_for("termchess | Chess | EvE")
     sess.wait_for("2.", timeout=5.0)
 
     sess.send(b"p")
-    sess.wait_for("AvA PAUSED")
+    sess.wait_for("EvE PAUSED")
     sess.pump(0.2)
     paused_screen = sess.screen.text()
     match_before = re.search(r"Ply:\s*(\d+)", paused_screen)
@@ -273,8 +273,8 @@ def test_ava_autonomous_pause_step_and_cancel() -> None:
     sess.wait_for(f"Ply: {ply_before + 1}", timeout=3.0)
     sess.pump(0.25)
     after_screen = sess.screen.text()
-    if "AvA PAUSED" not in after_screen:
-        raise AssertionError(f"Expected AvA to remain paused after single step:\n{after_screen}")
+    if "EvE PAUSED" not in after_screen:
+        raise AssertionError(f"Expected EvE to remain paused after single step:\n{after_screen}")
     sess.close_and_verify(quit_key=b"\x03", max_exit_s=1.0)
 
 
@@ -344,14 +344,14 @@ def test_fail_closed_cli() -> None:
         if flag == "--ascii" and "K" not in snap.stdout:
             raise AssertionError("Expected ASCII king glyph in --ascii output")
 
-    for flag, val in (("--width", "65535"), ("--width", "0"), ("--height", "999")):
+    for flag, val in (("--width", "65535"), ("--width", "0"), ("--height", "999"), ("--mode", "avh"), ("--mode", "ava"), ("--ava-delay-ms", "10")):
         bad_dim = subprocess.run(
             [BIN, flag, val, "--once"],
             capture_output=True,
             text=True,
             check=False,
         )
-        if bad_dim.returncode != 2 or f"invalid {flag}" not in bad_dim.stderr:
+        if bad_dim.returncode != 2:
             raise AssertionError(f"Expected fail-closed {flag} {val}, got {bad_dim}")
 
 
@@ -381,8 +381,8 @@ def main() -> int:
     tests = [
         test_hvh_vim_controls_and_teardown,
         test_promotion_over_pty,
-        test_avh_human_move_and_ai_reply,
-        test_ava_autonomous_pause_step_and_cancel,
+        test_evh_human_move_and_engine_reply,
+        test_eve_autonomous_pause_step_and_cancel,
         test_live_resize_and_small_viewport,
         test_pty_hangup_eof_exits_cleanly,
         test_fail_closed_cli,

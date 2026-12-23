@@ -1,4 +1,4 @@
-//! Library root for `termchess`, exposing core, Chess, AI engine, and TUI modules.
+//! Library root for `termchess`, exposing core, Chess, engine, and TUI modules.
 
 pub mod chess;
 pub mod core;

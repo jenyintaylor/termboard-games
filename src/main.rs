@@ -20,7 +20,7 @@ struct CliOptions {
     fen: Option<String>,
     glyphs: GlyphMode,
     flipped: bool,
-    ava_delay_ms: u64,
+    eve_delay_ms: u64,
     once: bool,
     width: Option<u16>,
     height: Option<u16>,
@@ -32,7 +32,7 @@ struct CliOptions {
 impl Default for CliOptions {
     fn default() -> Self {
         Self {
-            mode: GameMode::AvH {
+            mode: GameMode::EvH {
                 human_side: Side::First,
             },
             limits: SearchLimits::default(),
@@ -40,7 +40,7 @@ impl Default for CliOptions {
             fen: None,
             glyphs: GlyphMode::Nerd,
             flipped: false,
-            ava_delay_ms: 350,
+            eve_delay_ms: 350,
             once: false,
             width: None,
             height: None,
@@ -68,7 +68,7 @@ impl SessionFactory for ChessSessionFactory {
                 Box::new(HumanPlayer::new("Human (White)", Side::First)),
                 Box::new(HumanPlayer::new("Human (Black)", Side::Second)),
             ),
-            GameMode::AvH {
+            GameMode::EvH {
                 human_side: Side::First,
             } => (
                 Box::new(HumanPlayer::new("You", Side::First)),
@@ -79,7 +79,7 @@ impl SessionFactory for ChessSessionFactory {
                     self.tt_mib,
                 )),
             ),
-            GameMode::AvH {
+            GameMode::EvH {
                 human_side: Side::Second,
             } => (
                 Box::new(ChessAgent::new(
@@ -90,15 +90,15 @@ impl SessionFactory for ChessSessionFactory {
                 )),
                 Box::new(HumanPlayer::new("You", Side::Second)),
             ),
-            GameMode::AvA => (
+            GameMode::EvE => (
                 Box::new(ChessAgent::new(
-                    "Agent-W",
+                    "Engine-W",
                     Side::First,
                     self.limits,
                     self.tt_mib,
                 )),
                 Box::new(ChessAgent::new(
-                    "Agent-B",
+                    "Engine-B",
                     Side::Second,
                     self.limits,
                     self.tt_mib,
@@ -148,7 +148,7 @@ fn main() {
         mode: opts.mode,
         glyphs: opts.glyphs,
         flipped: opts.flipped,
-        ava_delay_ms: opts.ava_delay_ms,
+        eve_delay_ms: opts.eve_delay_ms,
     };
 
     let (det_w, det_h) = terminal_size();
@@ -222,12 +222,12 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<CliOptions, Str
                     .map_err(|_| format!("invalid --tt-mb `{val}`"))?;
                 opts.tt_mib = mb;
             }
-            "--ava-delay-ms" => {
-                let val = next_val(&mut args, "--ava-delay-ms")?;
+            "--eve-delay-ms" => {
+                let val = next_val(&mut args, "--eve-delay-ms")?;
                 let ms: u64 = val
                     .parse()
-                    .map_err(|_| format!("invalid --ava-delay-ms `{val}`"))?;
-                opts.ava_delay_ms = ms;
+                    .map_err(|_| format!("invalid --eve-delay-ms `{val}`"))?;
+                opts.eve_delay_ms = ms;
             }
             "--fen" => {
                 opts.fen = Some(next_val(&mut args, "--fen")?);
@@ -262,11 +262,11 @@ fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<CliOptions, Str
 
     opts.limits = opts.limits.clamped();
     opts.mode = match mode_str.as_deref() {
-        None | Some("avh") => GameMode::AvH { human_side },
+        None | Some("evh") => GameMode::EvH { human_side },
         Some("hvh") => GameMode::HvH,
-        Some("ava") => GameMode::AvA,
+        Some("eve") => GameMode::EvE,
         Some(other) => {
-            return Err(format!("invalid --mode `{other}` (expected hvh|avh|ava)"));
+            return Err(format!("invalid --mode `{other}` (expected hvh|evh|eve)"));
         }
     };
 
@@ -313,7 +313,7 @@ fn run_benchmarks(tt_mib: usize) {
             mode: GameMode::HvH,
             glyphs: GlyphMode::Nerd,
             flipped: false,
-            ava_delay_ms: 0,
+            eve_delay_ms: 0,
         },
         100,
         32,
@@ -358,12 +358,12 @@ USAGE:
   termchess [OPTIONS]
 
 OPTIONS:
-  --mode <hvh|avh|ava>   Match mode (default: avh)
-  --side <white|black>   Human side in AvH mode (default: white)
-  --depth <1..64>        Agent max search depth (default: 8)
-  --time-ms <10..30000>  Agent max search time in ms (default: 450)
+  --mode <hvh|evh|eve>   Match mode (default: evh)
+  --side <white|black>   Human side in EvH mode (default: white)
+  --depth <1..64>        Engine max search depth (default: 8)
+  --time-ms <10..30000>  Engine max search time in ms (default: 450)
   --tt-mb <1..64>        Fixed transposition table size in MiB (default: {})
-  --ava-delay-ms <ms>    Delay between AvA agent moves in ms (default: 350)
+  --eve-delay-ms <ms>    Delay between EvE engine moves in ms (default: 350)
   --fen <FEN>            Start from a custom validated FEN position
   --nerd | --unicode | --ascii
                          Piece sprites: Nerd Font (default), Unicode, or ASCII
@@ -379,8 +379,8 @@ CONTROLS:
   h j k l / Arrows       Move cursor
   Space                  Select piece / confirm move on target square
   u / Esc                Unselect piece / cancel dialog
-  m                      Open mode switcher (HvH / AvH / AvA)
-  p / n / [ / ]          AvA pause-resume / single-step / slower / faster
+  m                      Open mode switcher (HvH / EvH / EvE)
+  p / n / [ / ]          EvE pause-resume / single-step / slower / faster
   f / r / ? / q          Flip board / restart / help / quit",
         env!("CARGO_PKG_VERSION"),
         DEFAULT_TT_MIB,

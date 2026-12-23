@@ -17,9 +17,9 @@ use super::terminal::{
 };
 use super::worker::{AgentWorker, WorkerOutcome};
 
-pub(crate) const MIN_AVA_DELAY_MS: u64 = 0;
-pub(crate) const MAX_AVA_DELAY_MS: u64 = 2000;
-pub(crate) const AVA_DELAY_STEP_MS: u64 = 100;
+pub(crate) const MIN_EVE_DELAY_MS: u64 = 0;
+pub(crate) const MAX_EVE_DELAY_MS: u64 = 2000;
+pub(crate) const EVE_DELAY_STEP_MS: u64 = 100;
 
 /// Polymorphic factory building concrete `MatchSession` objects for `TuiApp`.
 pub trait SessionFactory {
@@ -30,14 +30,14 @@ pub trait SessionFactory {
 /// Runtime UI configuration options independent of any specific board game.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct TuiConfig {
-    /// Initial match mode (`HvH`, `AvH`, or `AvA`).
+    /// Initial match mode (`HvH`, `EvH`, or `EvE`).
     pub mode: GameMode,
     /// Glyph mode used for pieces and board borders.
     pub glyphs: GlyphMode,
     /// Flip board perspective so `Side::Second` sits at the bottom.
     pub flipped: bool,
-    /// Inter-move delay in milliseconds for `AvA` observation mode.
-    pub ava_delay_ms: u64,
+    /// Inter-move delay in milliseconds for `EvE` observation mode.
+    pub eve_delay_ms: u64,
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
@@ -59,9 +59,9 @@ pub struct TuiApp<F: SessionFactory> {
     pub(crate) legal_targets: ActionList<MAX_GAME_ACTIONS>,
     pub(crate) flipped: bool,
     pub(crate) glyphs: GlyphMode,
-    pub(crate) ava_paused: bool,
-    pub(crate) ava_step_pending: bool,
-    pub(crate) ava_delay_ms: u64,
+    pub(crate) eve_paused: bool,
+    pub(crate) eve_step_pending: bool,
+    pub(crate) eve_delay_ms: u64,
     pub(crate) agent_halted: bool,
     pub(crate) viewport_too_small: bool,
     pub(crate) next_agent_at: Instant,
@@ -79,7 +79,7 @@ impl<F: SessionFactory> TuiApp<F> {
         let flipped = config.flipped
             || matches!(
                 config.mode,
-                GameMode::AvH {
+                GameMode::EvH {
                     human_side: Side::Second
                 }
             );
@@ -97,11 +97,11 @@ impl<F: SessionFactory> TuiApp<F> {
             legal_targets: ActionList::new(),
             flipped,
             glyphs: config.glyphs,
-            ava_paused: false,
-            ava_step_pending: false,
-            ava_delay_ms: config
-                .ava_delay_ms
-                .clamp(MIN_AVA_DELAY_MS, MAX_AVA_DELAY_MS),
+            eve_paused: false,
+            eve_step_pending: false,
+            eve_delay_ms: config
+                .eve_delay_ms
+                .clamp(MIN_EVE_DELAY_MS, MAX_EVE_DELAY_MS),
             agent_halted: false,
             viewport_too_small: too_small,
             next_agent_at: Instant::now(),
@@ -138,16 +138,16 @@ impl<F: SessionFactory> TuiApp<F> {
         self.status_note.as_str()
     }
 
-    /// Returns true if an agent search is currently active on the worker thread.
+    /// Returns true if an engine search is currently active on the worker thread.
     #[inline]
     pub const fn is_agent_thinking(&self) -> bool {
         self.worker.is_thinking()
     }
 
-    /// Returns true if `AvA` autonomous stepping is paused.
+    /// Returns true if `EvE` autonomous stepping is paused.
     #[inline]
-    pub const fn is_ava_paused(&self) -> bool {
-        self.ava_paused
+    pub const fn is_eve_paused(&self) -> bool {
+        self.eve_paused
     }
 
     /// Runs the full interactive TTY event loop until the user quits, EOF, or signal exit.
@@ -246,8 +246,8 @@ impl<F: SessionFactory> TuiApp<F> {
             flipped: self.flipped,
             glyphs: self.glyphs,
             agent_thinking: self.worker.is_thinking(),
-            ava_paused: self.ava_paused,
-            ava_delay_ms: self.ava_delay_ms,
+            eve_paused: self.eve_paused,
+            eve_delay_ms: self.eve_delay_ms,
             last_stats: self.last_stats,
             status_note: self.status_note.as_str(),
             modal,
@@ -255,12 +255,12 @@ impl<F: SessionFactory> TuiApp<F> {
         render_ui(&mut self.screen, &view);
     }
 
-    /// Advances asynchronous agent polling and scheduling without blocking.
+    /// Advances asynchronous engine polling and scheduling without blocking.
     pub fn tick_agent(&mut self) {
         if let Some(outcome) = self.worker.poll_reply() {
             match outcome {
                 WorkerOutcome::ReturnedPlayer { side, player } => {
-                    self.ava_step_pending = false;
+                    self.eve_step_pending = false;
                     self.session.checkin_player(side, player);
                 }
                 WorkerOutcome::Completed {
@@ -270,11 +270,11 @@ impl<F: SessionFactory> TuiApp<F> {
                 } => {
                     self.session.checkin_player(side, player);
                     let blocked = self.modal != ActiveModal::None
-                        || (self.session.mode() == GameMode::AvA
-                            && self.ava_paused
-                            && !self.ava_step_pending);
+                        || (self.session.mode() == GameMode::EvE
+                            && self.eve_paused
+                            && !self.eve_step_pending);
                     if !blocked && side == self.session.game().side_to_move() {
-                        self.ava_step_pending = false;
+                        self.eve_step_pending = false;
                         self.apply_agent_decision(decision);
                     }
                 }
@@ -288,10 +288,10 @@ impl<F: SessionFactory> TuiApp<F> {
         if !self.session.is_agent_turn() {
             return;
         }
-        if self.session.mode() == GameMode::AvA && self.ava_paused && !self.ava_step_pending {
+        if self.session.mode() == GameMode::EvE && self.eve_paused && !self.eve_step_pending {
             return;
         }
-        if Instant::now() < self.next_agent_at && !self.ava_step_pending {
+        if Instant::now() < self.next_agent_at && !self.eve_step_pending {
             return;
         }
 
@@ -310,7 +310,7 @@ impl<F: SessionFactory> TuiApp<F> {
     fn apply_agent_decision(&mut self, decision: Option<crate::core::AgentDecision>) {
         let Some(decision) = decision else {
             self.agent_halted = true;
-            self.set_note("Agent halted: no legal action");
+            self.set_note("Engine halted: no legal action");
             return;
         };
         match self.session.apply_action(decision.action) {
@@ -326,8 +326,8 @@ impl<F: SessionFactory> TuiApp<F> {
                     rec.notation.as_str()
                 );
                 self.status_note = note;
-                let delay = if self.session.mode() == GameMode::AvA {
-                    self.ava_delay_ms
+                let delay = if self.session.mode() == GameMode::EvE {
+                    self.eve_delay_ms
                 } else {
                     0
                 };
@@ -336,7 +336,7 @@ impl<F: SessionFactory> TuiApp<F> {
             Err(err) => {
                 self.agent_halted = true;
                 let mut note = InlineText::<96>::new();
-                let _ = write!(note, "Agent halted: {} (press r to restart)", err);
+                let _ = write!(note, "Engine halted: {} (press r to restart)", err);
                 self.status_note = note;
             }
         }
@@ -348,14 +348,14 @@ impl<F: SessionFactory> TuiApp<F> {
         self.selected = None;
         self.legal_targets.clear();
         self.last_stats = None;
-        self.ava_paused = false;
-        self.ava_step_pending = false;
+        self.eve_paused = false;
+        self.eve_step_pending = false;
         self.agent_halted = false;
         self.next_agent_at = Instant::now();
         if auto_flip {
             self.flipped = matches!(
                 mode,
-                GameMode::AvH {
+                GameMode::EvH {
                     human_side: Side::Second
                 }
             );

@@ -150,13 +150,14 @@ fn inline_text_truncates_on_utf8_boundaries() {
 fn modes_and_search_limits_enforce_bounds() {
     assert_eq!(GameMode::HvH.side_kind(Side::First), PlayerKind::Human);
     assert_eq!(GameMode::HvH.side_kind(Side::Second), PlayerKind::Human);
-    let avh_white = GameMode::AvH {
+    let evh_white = GameMode::EvH {
         human_side: Side::First,
     };
-    assert_eq!(avh_white.side_kind(Side::First), PlayerKind::Human);
-    assert_eq!(avh_white.side_kind(Side::Second), PlayerKind::Agent);
-    assert_eq!(GameMode::AvA.side_kind(Side::First), PlayerKind::Agent);
-    assert_eq!(GameMode::AvA.side_kind(Side::Second), PlayerKind::Agent);
+    assert_eq!(evh_white.side_kind(Side::First), PlayerKind::Human);
+    assert_eq!(evh_white.side_kind(Side::Second), PlayerKind::Agent);
+    assert_eq!(GameMode::EvE.side_kind(Side::First), PlayerKind::Agent);
+    assert_eq!(GameMode::EvE.side_kind(Side::Second), PlayerKind::Agent);
+    assert_eq!(view_value_default(), 0);
 
     let clamped = SearchLimits {
         max_depth: 0,
@@ -171,4 +172,8 @@ fn modes_and_search_limits_enforce_bounds() {
     assert_eq!(human.name(), "Tester");
     assert_eq!(human.kind(), PlayerKind::Human);
     assert_eq!(human.side(), Side::First);
+}
+
+fn view_value_default() -> u16 {
+    GoProbeStone { side: Side::First }.to_view().value
 }

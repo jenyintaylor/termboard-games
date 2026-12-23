@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure live process RSS, peak HWM, and CPU% for idle HvH and active AvA inside a real PTY."""
+"""Measure live process RSS, peak HWM, and CPU% for idle HvH and active EvE inside a real PTY."""
 
 import fcntl
 import os
@@ -78,11 +78,11 @@ def measure_profile(label: str, args: list[str], duration_s: float) -> tuple[flo
 
 
 def main() -> int:
-    """Benchmark memory and CPU footprint for idle HvH and active AvA workloads."""
+    """Benchmark memory and CPU footprint for idle HvH and active EvE workloads."""
     idle_rss, idle_hwm, idle_cpu = measure_profile("idle_hvh_tt4m", ["--mode", "hvh", "--tt-mb", "4"], 1.0)
-    ava_rss, ava_hwm, ava_cpu = measure_profile(
-        "active_ava_tt4m",
-        ["--mode", "ava", "--depth", "5", "--time-ms", "150", "--ava-delay-ms", "0", "--tt-mb", "4"],
+    eve_rss, eve_hwm, eve_cpu = measure_profile(
+        "active_eve_tt4m",
+        ["--mode", "eve", "--depth", "5", "--time-ms", "150", "--eve-delay-ms", "0", "--tt-mb", "4"],
         1.5,
     )
 
@@ -90,10 +90,10 @@ def main() -> int:
         raise AssertionError(f"Idle HvH peak HWM too high: {idle_hwm:.2f} MiB")
     if idle_cpu > 10.0:
         raise AssertionError(f"Idle HvH CPU% too high: {idle_cpu:.1f}%")
-    if ava_hwm > 48.0:
-        raise AssertionError(f"Active AvA peak HWM too high: {ava_hwm:.2f} MiB")
-    if ava_rss <= 0.0:
-        raise AssertionError("Failed to sample live AvA RSS")
+    if eve_hwm > 48.0:
+        raise AssertionError(f"Active EvE peak HWM too high: {eve_hwm:.2f} MiB")
+    if eve_rss <= 0.0:
+        raise AssertionError("Failed to sample live EvE RSS")
     print("RSS/CPU BUDGET CHECK PASSED")
     return 0
 

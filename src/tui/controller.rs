@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use crate::core::{Action, Coord, Game, GameMode, InlineText, PromotionChoice, Side, TopologyKind};
 
-use super::app::{ActiveModal, SessionFactory, TuiApp, AVA_DELAY_STEP_MS, MAX_AVA_DELAY_MS};
+use super::app::{ActiveModal, SessionFactory, TuiApp, EVE_DELAY_STEP_MS, MAX_EVE_DELAY_MS};
 use super::input::KeyEvent;
 use super::render::format_coord;
 
@@ -71,18 +71,18 @@ impl<F: SessionFactory> TuiApp<F> {
                 self.reset_match(self.session.mode(), false);
                 self.set_note("Match restarted");
             }
-            KeyEvent::TogglePause => self.toggle_ava_pause(),
-            KeyEvent::StepAgent => self.step_ava_once(),
+            KeyEvent::TogglePause => self.toggle_eve_pause(),
+            KeyEvent::StepAgent => self.step_eve_once(),
             KeyEvent::Slower => {
-                self.ava_delay_ms = (self.ava_delay_ms + AVA_DELAY_STEP_MS).min(MAX_AVA_DELAY_MS);
+                self.eve_delay_ms = (self.eve_delay_ms + EVE_DELAY_STEP_MS).min(MAX_EVE_DELAY_MS);
                 let mut note = InlineText::<96>::new();
-                let _ = write!(note, "AvA delay: {}ms", self.ava_delay_ms);
+                let _ = write!(note, "EvE delay: {}ms", self.eve_delay_ms);
                 self.status_note = note;
             }
             KeyEvent::Faster => {
-                self.ava_delay_ms = self.ava_delay_ms.saturating_sub(AVA_DELAY_STEP_MS);
+                self.eve_delay_ms = self.eve_delay_ms.saturating_sub(EVE_DELAY_STEP_MS);
                 let mut note = InlineText::<96>::new();
-                let _ = write!(note, "AvA delay: {}ms", self.ava_delay_ms);
+                let _ = write!(note, "EvE delay: {}ms", self.eve_delay_ms);
                 self.status_note = note;
             }
             KeyEvent::Enter | KeyEvent::Digit(_) | KeyEvent::Char(_) | KeyEvent::CtrlC => {}
@@ -90,28 +90,28 @@ impl<F: SessionFactory> TuiApp<F> {
         true
     }
 
-    fn toggle_ava_pause(&mut self) {
-        if self.session.mode() == GameMode::AvA {
-            self.ava_paused = !self.ava_paused;
-            if self.ava_paused {
-                self.ava_step_pending = false;
+    fn toggle_eve_pause(&mut self) {
+        if self.session.mode() == GameMode::EvE {
+            self.eve_paused = !self.eve_paused;
+            if self.eve_paused {
+                self.eve_step_pending = false;
                 self.worker.cancel_turn();
-                self.set_note("AvA paused — press p to resume or n to step");
+                self.set_note("EvE paused — press p to resume or n to step");
             } else {
                 self.next_agent_at = Instant::now();
-                self.set_note("AvA resumed");
+                self.set_note("EvE resumed");
             }
         } else {
-            self.set_note("Pause applies to AvA mode (press m to switch mode)");
+            self.set_note("Pause applies to EvE mode (press m to switch mode)");
         }
     }
 
-    fn step_ava_once(&mut self) {
-        if self.session.mode() == GameMode::AvA {
-            self.ava_paused = true;
-            self.ava_step_pending = true;
+    fn step_eve_once(&mut self) {
+        if self.session.mode() == GameMode::EvE {
+            self.eve_paused = true;
+            self.eve_step_pending = true;
             self.next_agent_at = Instant::now();
-            self.set_note("Stepping one AvA ply...");
+            self.set_note("Stepping one EvE ply...");
         }
     }
 
@@ -143,7 +143,7 @@ impl<F: SessionFactory> TuiApp<F> {
             return;
         }
         if !self.session.is_human_turn() {
-            self.set_note("Agent turn in progress — press m to switch mode or p to pause AvA");
+            self.set_note("Engine turn in progress — press m to switch mode or p to pause EvE");
             return;
         }
 
@@ -279,13 +279,13 @@ impl<F: SessionFactory> TuiApp<F> {
     fn handle_mode_key(&mut self, key: KeyEvent) {
         let chosen = match key {
             KeyEvent::Digit(1) => Some(GameMode::HvH),
-            KeyEvent::Digit(2) => Some(GameMode::AvH {
+            KeyEvent::Digit(2) => Some(GameMode::EvH {
                 human_side: Side::First,
             }),
-            KeyEvent::Digit(3) => Some(GameMode::AvH {
+            KeyEvent::Digit(3) => Some(GameMode::EvH {
                 human_side: Side::Second,
             }),
-            KeyEvent::Digit(4) => Some(GameMode::AvA),
+            KeyEvent::Digit(4) => Some(GameMode::EvE),
             KeyEvent::Unselect | KeyEvent::Escape | KeyEvent::ModeMenu => {
                 self.modal = ActiveModal::None;
                 return;

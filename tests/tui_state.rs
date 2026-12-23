@@ -32,21 +32,21 @@ impl SessionFactory for ChessFactory {
                 Box::new(HumanPlayer::new("White", Side::First)),
                 Box::new(HumanPlayer::new("Black", Side::Second)),
             ),
-            GameMode::AvH {
+            GameMode::EvH {
                 human_side: Side::First,
             } => (
                 Box::new(HumanPlayer::new("You", Side::First)),
-                Box::new(ChessAgent::new("AI", Side::Second, limits, 1)),
+                Box::new(ChessAgent::new("Engine", Side::Second, limits, 1)),
             ),
-            GameMode::AvH {
+            GameMode::EvH {
                 human_side: Side::Second,
             } => (
-                Box::new(ChessAgent::new("AI", Side::First, limits, 1)),
+                Box::new(ChessAgent::new("Engine", Side::First, limits, 1)),
                 Box::new(HumanPlayer::new("You", Side::Second)),
             ),
-            GameMode::AvA => (
-                Box::new(ChessAgent::new("AI-W", Side::First, limits, 1)),
-                Box::new(ChessAgent::new("AI-B", Side::Second, limits, 1)),
+            GameMode::EvE => (
+                Box::new(ChessAgent::new("Engine-W", Side::First, limits, 1)),
+                Box::new(ChessAgent::new("Engine-B", Side::Second, limits, 1)),
             ),
         };
         MatchSession::new(Box::new(game), p1, p2, mode)
@@ -94,7 +94,7 @@ fn vim_hjkl_space_select_u_unselect_and_space_confirm_flow() {
             mode: GameMode::HvH,
             glyphs: GlyphMode::Nerd,
             flipped: false,
-            ava_delay_ms: 0,
+            eve_delay_ms: 0,
         },
         100,
         32,
@@ -134,7 +134,7 @@ fn promotion_picker_supports_keyboard_underpromotion_and_cancel() {
             mode: GameMode::HvH,
             glyphs: GlyphMode::Nerd,
             flipped: false,
-            ava_delay_ms: 0,
+            eve_delay_ms: 0,
         },
         100,
         32,
@@ -168,7 +168,7 @@ fn mode_switching_and_async_agent_execution_work_across_all_three_modes() {
             mode: GameMode::HvH,
             glyphs: GlyphMode::Ascii,
             flipped: false,
-            ava_delay_ms: 0,
+            eve_delay_ms: 0,
         },
         100,
         32,
@@ -176,7 +176,7 @@ fn mode_switching_and_async_agent_execution_work_across_all_three_modes() {
 
     app.handle_key(KeyEvent::ModeMenu);
     app.handle_key(KeyEvent::Digit(4));
-    assert_eq!(app.session().mode(), GameMode::AvA);
+    assert_eq!(app.session().mode(), GameMode::EvE);
 
     let deadline = Instant::now() + Duration::from_secs(3);
     while app.session().game().ply_count() < 2 && Instant::now() < deadline {
@@ -185,17 +185,17 @@ fn mode_switching_and_async_agent_execution_work_across_all_three_modes() {
     }
     assert!(
         app.session().game().ply_count() >= 2,
-        "expected AvA to advance at least 2 plies"
+        "expected EvE to advance at least 2 plies"
     );
 
     app.handle_key(KeyEvent::TogglePause);
-    assert!(app.is_ava_paused());
+    assert!(app.is_eve_paused());
 
     app.handle_key(KeyEvent::ModeMenu);
     app.handle_key(KeyEvent::Digit(2));
     assert_eq!(
         app.session().mode(),
-        GameMode::AvH {
+        GameMode::EvH {
             human_side: Side::First
         }
     );
@@ -210,7 +210,7 @@ fn renderer_handles_large_medium_tiny_and_too_small_viewports_cleanly() {
             mode: GameMode::HvH,
             glyphs: GlyphMode::Nerd,
             flipped: false,
-            ava_delay_ms: 0,
+            eve_delay_ms: 0,
         },
         110,
         34,
@@ -274,7 +274,7 @@ fn quit_works_on_too_small_viewport_even_when_modal_is_open() {
             mode: GameMode::HvH,
             glyphs: GlyphMode::Ascii,
             flipped: false,
-            ava_delay_ms: 0,
+            eve_delay_ms: 0,
         },
         100,
         32,
@@ -299,14 +299,14 @@ fn screen_buffer_clamps_extreme_dimensions_without_oom() {
 }
 
 #[test]
-fn rapid_ava_restart_and_pause_churn_preserves_players_without_panic() {
+fn rapid_eve_restart_and_pause_churn_preserves_players_without_panic() {
     let mut app = TuiApp::new(
         ChessFactory { fen: None },
         TuiConfig {
-            mode: GameMode::AvA,
+            mode: GameMode::EvE,
             glyphs: GlyphMode::Ascii,
             flipped: false,
-            ava_delay_ms: 0,
+            eve_delay_ms: 0,
         },
         100,
         32,

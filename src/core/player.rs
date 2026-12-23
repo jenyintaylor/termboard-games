@@ -21,13 +21,13 @@ pub enum PlayerKind {
 pub enum GameMode {
     /// Human versus Human.
     HvH,
-    /// Agent versus Human with the human controlling `human_side`.
-    AvH {
+    /// Engine versus Human with the human controlling `human_side`.
+    EvH {
         /// Side assigned to the human player.
         human_side: Side,
     },
-    /// Agent versus Agent autonomous match.
-    AvA,
+    /// Engine versus Engine autonomous match.
+    EvE,
 }
 
 impl GameMode {
@@ -36,13 +36,13 @@ impl GameMode {
     pub const fn label(self) -> &'static str {
         match self {
             Self::HvH => "HvH",
-            Self::AvH {
+            Self::EvH {
                 human_side: Side::First,
-            } => "AvH (You: Side 1)",
-            Self::AvH {
+            } => "EvH (You: Side 1)",
+            Self::EvH {
                 human_side: Side::Second,
-            } => "AvH (You: Side 2)",
-            Self::AvA => "AvA",
+            } => "EvH (You: Side 2)",
+            Self::EvE => "EvE",
         }
     }
 
@@ -51,17 +51,17 @@ impl GameMode {
         let mut out = InlineText::<32>::new();
         match self {
             Self::HvH => out.push_str("HvH"),
-            Self::AvH {
+            Self::EvH {
                 human_side: Side::First,
             } => {
-                let _ = write!(out, "AvH (You: {})", first_label);
+                let _ = write!(out, "EvH (You: {})", first_label);
             }
-            Self::AvH {
+            Self::EvH {
                 human_side: Side::Second,
             } => {
-                let _ = write!(out, "AvH (You: {})", second_label);
+                let _ = write!(out, "EvH (You: {})", second_label);
             }
-            Self::AvA => out.push_str("AvA"),
+            Self::EvE => out.push_str("EvE"),
         }
         out
     }
@@ -71,14 +71,14 @@ impl GameMode {
     pub const fn side_kind(self, side: Side) -> PlayerKind {
         match self {
             Self::HvH => PlayerKind::Human,
-            Self::AvH { human_side } => {
+            Self::EvH { human_side } => {
                 if side as u8 == human_side as u8 {
                     PlayerKind::Human
                 } else {
                     PlayerKind::Agent
                 }
             }
-            Self::AvA => PlayerKind::Agent,
+            Self::EvE => PlayerKind::Agent,
         }
     }
 }

@@ -70,7 +70,7 @@ fn chess_engine_and_tui_steady_state_perform_zero_heap_allocations() {
             mode: GameMode::HvH,
             glyphs: GlyphMode::Nerd,
             flipped: false,
-            ava_delay_ms: 0,
+            eve_delay_ms: 0,
         },
         100,
         32,
