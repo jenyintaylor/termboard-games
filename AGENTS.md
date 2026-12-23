@@ -15,6 +15,7 @@ Follow every doc and directory-level `AGENTS.md` relevant to the paths you touch
 | [`src/core/AGENTS.md`](src/core/AGENTS.md) | Polymorphic `Piece`/`Board`/`Game`/`Player` contracts, zero upward deps, fixed-capacity stack types, Shogi/Go readiness |
 | [`src/chess/AGENTS.md`](src/chess/AGENTS.md) | FIDE rules invariants, `make`/`unmake` + Zobrist parity, fail-closed parsing, Perft & sprite embedding rules |
 | [`src/go/AGENTS.md`](src/go/AGENTS.md) | Go 9x9/13x13/19x19 rules, positional superko, Tromp-Taylor scoring, SGF export, zero-alloc bounded `GoAgent` |
+| [`src/shogi/AGENTS.md`](src/shogi/AGENTS.md) | Shogi 9x9 rules, promotions, drops/Nifu/Uchifuzume, Sennichite, SFEN, zero-tofu visuals, zero-alloc bounded `ShogiAgent` |
 | [`src/engine/AGENTS.md`](src/engine/AGENTS.md) | Bounded TT, zero-alloc search, cooperative cancellation, tactical correctness parity |
 | [`src/tui/AGENTS.md`](src/tui/AGENTS.md) | `core`-only layering, zero steady-state allocs, grid/shading/viewport contracts, controls, RAII teardown, PTY/PNG checks |
 | [`assets/AGENTS.md`](assets/AGENTS.md) | Silhouette mask format, compile-time validation, shared-silhouette palette rule, future game asset layout |
