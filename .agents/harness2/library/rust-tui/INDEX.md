@@ -1,0 +1,9 @@
+# Harness2 Library — rust-tui
+
+Reusable harnesses and distilled lessons adopted across prior tasks in this domain.
+Browse `harnesses/<entry>/EXPERIENCE.md` and copy useful components into `context/harness/`.
+
+## 20261223021859_implement-all-6-requested-improv
+- **components:** AGENTS.md (3546c); 4 skill(s): rust-tui-input-navigation, rust-tui-layout-rendering, rust-tui-verification, rust-tui-zero-alloc-architecture; 1 script(s); 1 hook(s)
+- **cue:** Working on a zero-dependency Rust TUI task in a sealed OpenShell sandbox where `ctx_*` tools are routed through `call_mcp_tool`, especially with repo hygiene rules (line-count caps, doc-only comments, layer decoupling) and PTY-dependent tests or screenshot scripts.
+- **lesson:** Put an explicit MCP bootstrap at the top of `AGENTS.md` naming `ServerName: "sandbox-ctx"`, `ToolName: "ctx_<name>"`, `slot_id`, and `"command"` for `ctx_shell` (instructing turn-1 direct calls with no server-name probing). Pair it with (1) a reusable hygiene script that checks both tracked and untracked non-ignored files (`git ls-files --cached --others --exclude-standard`) for line limits and non-doc comments, re-run *after* final `cargo fmt` and refactor edits (since formatting can push a file over the cap); (2) declarative `before_bash`/`after_edit`/`before_finish` hooks covering `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --release`, and repo hygiene; and (3) a `pty.openpty()` capability probe before PTY scripts so sealed sandboxes without PTY devices trigger non-PTY render verification and honest disclosure of the exact OS error instead of mocked/skipped tests. Keep layout math, case-sensitive input/focus routing, zero-alloc decoupling, and TUI verification guidance in compact on-demand skills to keep always-on context lean.
