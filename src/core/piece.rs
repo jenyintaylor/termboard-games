@@ -68,6 +68,8 @@ pub struct PieceView {
     pub name: &'static str,
     /// Whether the piece is in a promoted state.
     pub promoted: bool,
+    /// Standard material point value for UI telemetry (`0` if unvalued).
+    pub value: u16,
 }
 
 /// Fundamental piece object contract implemented by concrete board-game pieces.
@@ -105,6 +107,12 @@ pub trait Piece: Copy + Eq + Send + Sync + 'static {
         false
     }
 
+    /// Returns standard material value in game points (`0` when unvalued).
+    #[inline]
+    fn material_value(&self) -> u16 {
+        0
+    }
+
     /// Builds a stack-allocated `PieceView` without heap allocation.
     #[inline]
     fn to_view(&self) -> PieceView {
@@ -117,6 +125,7 @@ pub trait Piece: Copy + Eq + Send + Sync + 'static {
             sprite: self.sprite(),
             name: self.name(),
             promoted: self.is_promoted(),
+            value: self.material_value(),
         }
     }
 }

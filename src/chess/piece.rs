@@ -280,4 +280,9 @@ impl Piece for ChessPiece {
     fn is_promoted(&self) -> bool {
         self.promoted
     }
+
+    #[inline]
+    fn material_value(&self) -> u16 {
+        self.kind.material_points() as u16
+    }
 }

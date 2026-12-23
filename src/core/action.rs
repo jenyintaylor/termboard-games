@@ -264,7 +264,7 @@ impl<const N: usize> fmt::Write for InlineText<N> {
 
 impl<const N: usize> fmt::Display for InlineText<N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        f.pad(self.as_str())
     }
 }
 
