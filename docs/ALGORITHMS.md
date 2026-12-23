@@ -15,7 +15,7 @@
   - Kiwipete (`r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1`): D1=48, D2=2,039, D3=97,862, D4=4,085,603.
   - Position 3 (en passant pin suite), Position 4 (promotions/castling), Position 5 (Edward's tricky position).
 
-## 2. Chess AI Agent Engine (`src/engine/`)
+## 2. Chess Engine (`src/engine/`)
 
 - **Search Algorithm:** Iterative deepening negamax with Principal Variation Search (PVS) and aspiration stability:
   - **Quiescence search** at depth 0 over captures and promotions (plus full legal check evasions when in check, avoiding false stand-pat in mating nets) with standing-pat evaluation and MVV-LVA ordering to eliminate horizon blunders.

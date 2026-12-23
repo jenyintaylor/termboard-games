@@ -4,13 +4,13 @@
 
 `termchess` is a pure standard-library Rust terminal board-game framework and Chess implementation designed around four first-class object-oriented domain abstractions:
 
-1. **`Piece`** (`src/core/piece.rs`) — polymorphic piece contract (`side`, `kind_id`, Nerd Font v3 / Unicode / ASCII glyphs, optional `SpriteMask` embedded from `assets/`, display name, `is_promoted`) plus a stack-allocated `Copy` descriptor `PieceView` so generic renderers and inspectors query any game's pieces with zero heap allocation.
+1. **`Piece`** (`src/core/piece.rs`) — polymorphic piece contract (`side`, `kind_id`, Nerd Font v3 / Unicode / ASCII glyphs, optional `SpriteMask` embedded from `assets/`, display name, `is_promoted`, `material_value`) plus a stack-allocated `Copy` descriptor `PieceView` (including `value: u16`) so generic renderers and inspectors query any game's pieces with zero heap allocation.
 2. **`Board`** (`src/core/board.rs`) — polymorphic spatial grid contract (`BoardGeometry`, `in_bounds`, `piece_at_view`, `reserve_slots`, `zobrist_hash`) backed by a reusable stack-allocated `GridBoard<P, MAX_CELLS>` container.
 3. **`Game`** (`src/core/game.rs`) — polymorphic rules and match-state contract (`title`, `board`, `side_to_move`, `side_label`, `status`, `legal_actions_into`, `legal_targets_from`, `promotion_choices`, `apply_action`, `undo_last`, `export_state`, `clone_game`).
-4. **`Player`** (`src/core/player.rs`) — polymorphic actor contract (`HumanPlayer`, `ChessAgent`) orchestrated by `MatchSession` across three first-class modes:
+4. **`Player`** (`src/core/player.rs`) — polymorphic actor contract (`HumanPlayer`, `ChessAgent`, extensible for future MCP agents) orchestrated by `MatchSession` across three first-class modes:
    - **`HvH`** (Human vs Human)
-   - **`AvH`** (Agent vs Human, human on either side)
-   - **`AvA`** (Agent vs Agent, autonomous play with pause/resume/single-step/cadence controls)
+   - **`EvH`** (Engine vs Human, human on either side)
+   - **`EvE`** (Engine vs Engine, autonomous play with pause/resume/single-step/cadence controls)
 
 ### Future Game Readiness (Shogi & Go)
 
@@ -52,15 +52,23 @@ src/main.rs        (CLI parsing, entrypoint, --once / --bench / interactive disp
 
 ## 4. Terminal Controls & Interaction Contract
 
-- `h` / `j` / `k` / `l` (and arrow keys): move board cursor.
-- `<Space>` (no selection): select piece under cursor if owned by active human player and it has at least one legal action; highlights all legal target squares.
-- `<Space>` (piece selected): confirm/execute action to the hovered legal target square (opening inline promotion picker `1`/`q`, `2`/`r`, `3`/`b`, `4`/`n`, or `Enter`/`Space` for Queen when promotion is required).
-- `u` (or `Esc`): unselect currently selected piece (or cancel open picker/overlay).
-- `m`: switch mode (`HvH`, `AvH` White, `AvH` Black, `AvA`).
-- `p` / `n` / `[` / `]`: pause/resume `AvA`, single-step paused `AvA`, adjust `AvA` move delay.
+- `h` / `j` / `k` / `l` (and arrow keys): move board cursor; when a piece is selected, move strictly among deduplicated legal target squares in screen space (staying put if no target lies in that direction); when focused in the right panel, `j`/`k`/Up/Down scroll `History` or any expanded section clamped to `[0, max_scroll]`.
+- `H` / `J` / `K` / `L`: switch focus between the board (`H`) and the right-side panel (`L`), and step up/down across `Stats`, `Captured`, `LastEvent`, and `History` (`K`/`J`).
+- `<Space>` (board, no selection): select piece under cursor if owned by active human player and it has at least one legal action; snaps cursor to the first unique legal target square.
+- `<Space>` (board, piece selected): confirm/execute action to the hovered legal target square (opening inline promotion picker `1`/`q`, `2`/`r`, `3`/`b`, `4`/`n`, or `Enter`/`Space` for Queen when promotion is required).
+- `<Space>` (right panel): toggle expanded mode for the focused section.
+- `u` (or `Esc`): unselect currently selected piece and restore cursor to its origin square, collapse an expanded panel section, return focus from panel to board, or close open modal.
+- `m`: switch mode (`HvH`, `EvH` White, `EvH` Black, `EvE`).
+- `p` / `n` / `[` / `]`: pause/resume `EvE`, single-step paused `EvE`, adjust `EvE` move delay.
 - `f`: flip board perspective; `r`: restart match; `?`: keymap help; `q` / `Ctrl-C`: cancel worker and restore terminal cleanly.
 
-## 5. Strict Memory Management & Resource Contract
+## 5. Layout & Shading Invariants
+
+- Cell-based boards keep `grid_lines = true` at every supported viewport (`bh = 1 + rows*(ch+1) + 1`, `bw = 3 + 1 + cols*(cw+1)`). For `8x8` chess, `min_viewport_for(8, 8) = (30, 21)`; smaller viewports show `Too small` with the exact minimum and exit cleanly on `q`.
+- Dark squares are shaded across every cell (empty fills, sprites, glyphs, and markers) with `Color::Indexed(236)`; light squares and grid borders keep `Color::Default`.
+- When viewport width leaves at least `26` columns plus a 1-column gap beside the gridded board, the four-section right panel (`src/tui/panel.rs`, `panel_views.rs`, `panel_expanded.rs`, `panel_format.rs`) renders side-by-side centered; narrower viewports hide it and reset focus to `Board`.
+
+## 6. Strict Memory Management & Resource Contract
 
 - **Zero external crates:** `Cargo.toml` uses pure Rust `std` and POSIX libc FFI (`termios`, `ioctl`, `poll`, signal handlers) so builds are offline-safe and binaries stay minimal.
 - **Zero allocation in search/movegen hot paths:** `ActionList<256>` (internal chess movegen) and `ActionList<MAX_GAME_ACTIONS>` (`640`, game-level API supporting Chess/Go/Shogi) are stack-allocated; make/unmake returns a `Copy` `UndoEntry` kept on the call stack during tree search.
