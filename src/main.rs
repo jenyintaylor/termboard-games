@@ -376,12 +376,13 @@ OPTIONS:
   -V, --version          Print version
 
 CONTROLS:
-  h j k l / Arrows       Move cursor
-  Space                  Select piece / confirm move on target square
-  u / Esc                Unselect piece / cancel dialog
+  h j k l / Arrows       Move cursor / legal targets / scroll panel
+  H J K L                Focus board <-> right panel sections
+  Space                  Select / confirm move / expand section
+  u / Esc                Unselect / collapse / back / close dialog
   m                      Open mode switcher (HvH / EvH / EvE)
   p / n / [ / ]          EvE pause-resume / single-step / slower / faster
-  f / r / ? / q          Flip board / restart / help / quit",
+  f / r / ? / q / C-c    Flip board / restart / help / quit",
         env!("CARGO_PKG_VERSION"),
         DEFAULT_TT_MIB,
         MAX_SURFACE_COLS,

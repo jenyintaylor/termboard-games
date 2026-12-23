@@ -8,6 +8,7 @@ use crate::core::{
 };
 
 use super::boards::{render_cell_board, render_intersection_board};
+use super::panel::{render_panel, PanelState};
 use super::surface::{Color, ScreenBuffer, Style};
 use super::widgets::{
     render_bottom_strip, render_help_modal, render_mode_modal, render_promotion_modal, ACCENT_FG,
@@ -77,11 +78,13 @@ pub struct RenderView<'a> {
     pub last_stats: Option<SearchStats>,
     /// Transient single-line status message.
     pub status_note: &'a str,
+    /// Right-side panel focus, expansion, and scroll state.
+    pub panel: &'a PanelState,
     /// Active modal overlay, if any.
     pub modal: RenderModal<'a>,
 }
 
-/// Computed dynamic board geometry for the active terminal viewport.
+/// Computed dynamic board and optional right-panel geometry for the viewport.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct Layout {
     /// Left column of the rank label gutter.
@@ -100,6 +103,22 @@ pub struct Layout {
     pub framed: bool,
     /// Whether inner horizontal and vertical dividers separate every square.
     pub grid_lines: bool,
+    /// Left column of the right-side panel (`0` when hidden).
+    pub panel_x: u16,
+    /// Top row of the right-side panel.
+    pub panel_y: u16,
+    /// Width of the right-side panel (`0` when hidden).
+    pub panel_w: u16,
+    /// Height of the right-side panel (`0` when hidden).
+    pub panel_h: u16,
+}
+
+impl Layout {
+    /// Returns true when the viewport fits a side-by-side right panel.
+    #[inline]
+    pub const fn has_panel(&self) -> bool {
+        self.panel_w > 0
+    }
 }
 
 /// Returns true if `(w, h)` meets or exceeds the minimum viewport for `(rows, cols)`.
@@ -147,6 +166,9 @@ pub fn render_ui(buf: &mut ScreenBuffer, view: &RenderView<'_>) {
     } else {
         render_cell_board(buf, &layout, view);
     }
+    if layout.has_panel() {
+        render_panel(buf, &layout, view);
+    }
     render_bottom_strip(buf, w, h, &layout, view);
 
     let first_lbl = view.game.side_label(Side::First);
@@ -170,6 +192,9 @@ pub fn render_ui(buf: &mut ScreenBuffer, view: &RenderView<'_>) {
 }
 
 const MAX_CELL_H: u16 = 12;
+const MIN_PANEL_W: u16 = 26;
+const MAX_PANEL_W: u16 = 44;
+const PANEL_GAP: u16 = 1;
 
 fn min_viewport_for(rows: u16, cols: u16, is_intersections: bool) -> (u16, u16) {
     if is_intersections {
@@ -206,7 +231,7 @@ fn compute_layout(w: u16, h: u16, rows: u16, cols: u16, is_intersections: bool) 
             let bh = rows * ch + 1;
             if bw <= avail_w && bh <= avail_h {
                 return Some(make_layout(
-                    w, header_h, avail_h, bw, bh, cw, ch, false, false,
+                    w, header_h, avail_h, avail_w, bw, bh, cw, ch, false, false,
                 ));
             }
         }
@@ -223,7 +248,7 @@ fn compute_layout(w: u16, h: u16, rows: u16, cols: u16, is_intersections: bool) 
             let (bw, bh) = cell_board_dims(rows, cols, cw, ch);
             if bw <= avail_w && bh <= avail_h {
                 return Some(make_layout(
-                    w, header_h, avail_h, bw, bh, cw, ch, true, true,
+                    w, header_h, avail_h, avail_w, bw, bh, cw, ch, true, true,
                 ));
             }
         }
@@ -243,7 +268,7 @@ fn compute_layout(w: u16, h: u16, rows: u16, cols: u16, is_intersections: bool) 
         let (bw, bh) = cell_board_dims(rows, cols, cw, ch);
         if bw <= avail_w && bh <= avail_h {
             return Some(make_layout(
-                w, header_h, avail_h, bw, bh, cw, ch, true, true,
+                w, header_h, avail_h, avail_w, bw, bh, cw, ch, true, true,
             ));
         }
     }
@@ -261,6 +286,7 @@ const fn make_layout(
     w: u16,
     header_h: u16,
     avail_h: u16,
+    avail_w: u16,
     bw: u16,
     bh: u16,
     cell_w: u16,
@@ -268,9 +294,29 @@ const fn make_layout(
     framed: bool,
     grid_lines: bool,
 ) -> Layout {
-    let board_x = w.saturating_sub(bw) / 2;
+    let rem_w = avail_w.saturating_sub(bw + PANEL_GAP);
+    let panel_w = if rem_w >= MIN_PANEL_W && bh >= 13 {
+        if rem_w > MAX_PANEL_W {
+            MAX_PANEL_W
+        } else {
+            rem_w
+        }
+    } else {
+        0
+    };
+    let total_w = if panel_w > 0 {
+        bw + PANEL_GAP + panel_w
+    } else {
+        bw
+    };
+    let board_x = w.saturating_sub(total_w) / 2;
     let board_y = header_h + avail_h.saturating_sub(bh) / 2;
     let file_y = board_y + bh - 1;
+    let (panel_x, panel_y, panel_h) = if panel_w > 0 {
+        (board_x + bw + PANEL_GAP, board_y, bh.saturating_sub(1))
+    } else {
+        (0, 0, 0)
+    };
     Layout {
         board_x,
         board_y,
@@ -280,6 +326,10 @@ const fn make_layout(
         cell_h,
         framed,
         grid_lines,
+        panel_x,
+        panel_y,
+        panel_w,
+        panel_h,
     }
 }
 

@@ -93,6 +93,22 @@ fn chess_engine_and_tui_steady_state_perform_zero_heap_allocations() {
     assert!(app.handle_key(KeyEvent::Up));
     let after_move_cursor = app.render_diff_frame(100, 32).len();
     let steady_unchanged = app.render_diff_frame(100, 32).len();
+    assert!(app.handle_key(KeyEvent::FocusRight));
+    assert!(app.handle_key(KeyEvent::FocusUp));
+    assert!(app.handle_key(KeyEvent::FocusUp));
+    assert!(app.handle_key(KeyEvent::FocusUp));
+    let after_focus = app.render_diff_frame(100, 32).len();
+    assert!(app.handle_key(KeyEvent::SelectConfirm));
+    let after_expand_stats = app.render_diff_frame(100, 32).len();
+    assert!(app.handle_key(KeyEvent::FocusDown));
+    let after_expand_captured = app.render_diff_frame(100, 32).len();
+    assert!(app.handle_key(KeyEvent::FocusDown));
+    let after_expand_event = app.render_diff_frame(100, 32).len();
+    assert!(app.handle_key(KeyEvent::FocusDown));
+    let after_expand_history = app.render_diff_frame(100, 32).len();
+    assert!(app.handle_key(KeyEvent::Unselect));
+    assert!(app.handle_key(KeyEvent::FocusLeft));
+    let after_collapse = app.render_diff_frame(100, 32).len();
     let after = ALLOC_COUNT.load(Ordering::SeqCst);
 
     assert_eq!(nodes, 8_902);
@@ -101,10 +117,16 @@ fn chess_engine_and_tui_steady_state_perform_zero_heap_allocations() {
     assert!(after_select > 0);
     assert!(after_move_cursor > 0);
     assert_eq!(steady_unchanged, 0);
+    assert!(after_focus > 0);
+    assert!(after_expand_stats > 0);
+    assert!(after_expand_captured > 0);
+    assert!(after_expand_event > 0);
+    assert!(after_expand_history > 0);
+    assert!(after_collapse > 0);
     assert_eq!(
         after - before,
         0,
-        "expected zero heap allocations in movegen/perft/san/search/tui steady-state hot paths"
+        "expected zero heap allocations in movegen/perft/san/search/tui/panel steady-state hot paths"
     );
 
     let mut screen = ScreenBuffer::new(40, 14);

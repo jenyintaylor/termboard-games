@@ -29,12 +29,24 @@ pub fn render_bottom_strip(
     let hint_y = h.saturating_sub(1);
     let status_y = h.saturating_sub(2);
     let moves_y = h.saturating_sub(3);
-    let align_x = if w >= 32 && layout.board_w + 4 <= w {
+    let total_w = if layout.has_panel() {
+        layout
+            .panel_x
+            .saturating_add(layout.panel_w)
+            .saturating_sub(layout.board_x)
+    } else {
+        layout.board_w
+    };
+    let align_x = if w >= 32 && total_w + 4 <= w {
         layout.board_x
     } else {
         1
     };
-    let span_w = w.saturating_sub(align_x.saturating_add(1));
+    let span_w = if layout.has_panel() && align_x == layout.board_x {
+        total_w.min(w.saturating_sub(align_x.saturating_add(1)))
+    } else {
+        w.saturating_sub(align_x.saturating_add(1))
+    };
 
     if moves_y > layout.file_y {
         render_recent_moves(buf, align_x, moves_y, span_w, view);
@@ -337,7 +349,7 @@ pub fn render_mode_modal(
 
 /// Renders the full keyboard reference overlay on demand (`?`).
 pub fn render_help_modal(buf: &mut ScreenBuffer, w: u16, h: u16, ascii: bool) {
-    let mw = 50u16.min(w.saturating_sub(2));
+    let mw = 60u16.min(w.saturating_sub(2));
     let mh = 13u16.min(h.saturating_sub(2));
     let x = w.saturating_sub(mw) / 2;
     let y = h.saturating_sub(mh) / 2;
@@ -347,9 +359,10 @@ pub fn render_help_modal(buf: &mut ScreenBuffer, w: u16, h: u16, ascii: bool) {
     buf.draw_box(x, y, mw, mh, "CONTROLS", border, border.bold(), ascii);
 
     let lines = [
-        "hjkl / Arrows : Move cursor",
-        "Space         : Select piece / Confirm move",
-        "u / Esc       : Unselect / Close dialog",
+        "hjkl / Arrows : Cursor / legal targets / scroll panel",
+        "H J K L       : Focus board <-> right panel sections",
+        "Space         : Select / confirm / expand section",
+        "u / Esc       : Unselect / collapse / back / close",
         "m             : Switch mode (HvH/EvH/EvE)",
         "p / n         : Pause or step EvE play",
         "[ / ]         : Slower / faster EvE delay",

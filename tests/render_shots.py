@@ -208,7 +208,24 @@ def save_grid_png(grid: list[list[tuple[str, tuple[int, int, int], tuple[int, in
     img.save(path)
 
 
-def capture_once(args: list[str], cols: int, rows: int, out_path: Path) -> None:
+def verify_bg_continuity(vt: ColorVt, cols: int, rows: int, label: str) -> None:
+    """Assert shaded dark-square background appears without bleeding onto outer borders."""
+    dark_rgb = xterm256_rgb(236)
+    dark_cells = 0
+    for r in range(rows):
+        for c in range(cols):
+            ch, _fg, bg, _bold = vt.grid[r][c]
+            if bg == dark_rgb:
+                dark_cells += 1
+                if ch in ("┌", "┬", "┐", "├", "┼", "┤", "└", "┴", "┘", "─", "│"):
+                    raise AssertionError(f"{label}: dark bg leaked onto border char {ch!r} at ({c},{r})")
+            if r == 0 and bg != DEFAULT_BG:
+                raise AssertionError(f"{label}: unexpected bg bleed on header row at col {c}")
+    if dark_cells == 0:
+        raise AssertionError(f"{label}: expected shaded dark square cells (xterm 236)")
+
+
+def capture_once(args: list[str], cols: int, rows: int, out_path: Path, check_bg: bool = True) -> None:
     """Capture a single --once frame from termchess and save it as PNG."""
     raw = subprocess.check_output(
         [BIN, *args, "--once", "--width", str(cols), "--height", str(rows)],
@@ -216,10 +233,12 @@ def capture_once(args: list[str], cols: int, rows: int, out_path: Path) -> None:
     )
     vt = ColorVt(cols, rows)
     vt.feed(raw)
+    if check_bg:
+        verify_bg_continuity(vt, cols, rows, out_path.name)
     vt.save_png(out_path)
 
 
-def capture_pty_interaction(args: list[str], keys: bytes, cols: int, rows: int, out_path: Path) -> None:
+def capture_pty_interaction(args: list[str], keys: bytes, cols: int, rows: int, out_path: Path, check_bg: bool = True) -> None:
     """Drive termchess over a real PTY, feed keystrokes, and render the live terminal frame."""
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
@@ -244,6 +263,8 @@ def capture_pty_interaction(args: list[str], keys: bytes, cols: int, rows: int, 
     drain(0.25)
     os.write(master, keys)
     drain(0.65)
+    if check_bg:
+        verify_bg_continuity(vt, cols, rows, out_path.name)
     vt.save_png(out_path)
     os.write(master, b"q")
     proc.wait(timeout=2.0)
@@ -252,7 +273,12 @@ def capture_pty_interaction(args: list[str], keys: bytes, cols: int, rows: int, 
 
 
 def main() -> int:
-    """Generate visual verification screenshots across modes and resized viewports."""
+    """Generate visual verification screenshots across modes, panel states, and viewports."""
+    for old_name in ("04_ava_check_80x24.png", "06_avh_live_moves_100x32.png", "07_min_viewport_24x12.png"):
+        old_path = OUT_DIR / old_name
+        if old_path.exists():
+            old_path.unlink()
+
     capture_once(["--mode", "hvh"], 160, 50, OUT_DIR / "00_hvh_xxl_160x50.png")
     capture_once(["--mode", "hvh"], 130, 42, OUT_DIR / "01_hvh_xl_130x42.png")
     capture_once(["--mode", "hvh"], 100, 32, OUT_DIR / "02_hvh_start_100x32.png")
@@ -266,23 +292,38 @@ def main() -> int:
     capture_once(
         [
             "--mode",
-            "ava",
+            "eve",
             "--fen",
             "rnbqkbnr/ppp2ppp/3p4/1B2p3/4P3/8/PPPP1PPP/RNBQK1NR b KQkq - 1 3",
         ],
         80,
         24,
-        OUT_DIR / "04_ava_check_80x24.png",
+        OUT_DIR / "04_eve_check_80x24.png",
     )
-    capture_once(["--mode", "hvh"], 44, 14, OUT_DIR / "05_small_viewport_44x14.png")
+    capture_once(["--mode", "hvh"], 44, 14, OUT_DIR / "05_small_viewport_44x14.png", check_bg=False)
     capture_pty_interaction(
-        ["--mode", "avh", "--side", "white", "--depth", "4", "--time-ms", "120", "--tt-mb", "2"],
-        b" kk ",
+        ["--mode", "evh", "--side", "white", "--depth", "4", "--time-ms", "120", "--tt-mb", "2"],
+        b" k ",
         100,
         32,
-        OUT_DIR / "06_avh_live_moves_100x32.png",
+        OUT_DIR / "06_evh_live_moves_100x32.png",
     )
-    capture_once(["--mode", "hvh"], 24, 12, OUT_DIR / "07_min_viewport_24x12.png")
+    capture_once(["--mode", "hvh"], 30, 21, OUT_DIR / "07_min_viewport_30x21.png")
+    capture_pty_interaction(
+        ["--mode", "evh", "--side", "white", "--depth", "4", "--time-ms", "120", "--tt-mb", "2"],
+        b" k LKKK ",
+        100,
+        32,
+        OUT_DIR / "08_panel_expanded_100x32.png",
+    )
+    capture_pty_interaction(
+        ["--mode", "hvh"],
+        b"?",
+        100,
+        32,
+        OUT_DIR / "09_help_modal_100x32.png",
+    )
+    capture_once(["--mode", "hvh"], 24, 12, OUT_DIR / "10_too_small_24x12.png", check_bg=False)
 
     for p in sorted(OUT_DIR.glob("*.png")):
         print(f"SHOT: {p} ({p.stat().st_size} bytes)")

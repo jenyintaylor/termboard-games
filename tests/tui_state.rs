@@ -256,11 +256,11 @@ fn renderer_handles_large_medium_tiny_and_too_small_viewports_cleanly() {
     assert!(compute_layout_for(30, 20, 8, 8, false).is_none());
     assert!(compute_layout_for(44, 14, 8, 8, false).is_none());
     assert!(compute_layout_for(24, 12, 8, 8, false).is_none());
-    assert!(xxl.grid_lines && xxl.cell_h == 4 && xxl.cell_w == 10);
-    assert!(xl.grid_lines && xl.cell_h == 3 && xl.cell_w == 8);
-    assert!(lg.grid_lines && lg.cell_h == 2 && lg.cell_w == 5);
-    assert!(md.grid_lines && md.cell_h == 1 && md.cell_w == 5);
-    assert!(min.grid_lines && min.cell_h == 1 && min.cell_w == 2);
+    assert!(xxl.grid_lines && xxl.cell_h == 4 && xxl.cell_w == 10 && xxl.has_panel());
+    assert!(xl.grid_lines && xl.cell_h == 3 && xl.cell_w == 8 && xl.has_panel());
+    assert!(lg.grid_lines && lg.cell_h == 2 && lg.cell_w == 5 && lg.has_panel());
+    assert!(md.grid_lines && md.cell_h == 1 && md.cell_w == 5 && !md.has_panel());
+    assert!(min.grid_lines && min.cell_h == 1 && min.cell_w == 2 && !min.has_panel());
     assert!(xxl.board_w > xl.board_w && xl.board_w > lg.board_w && lg.board_w > min.board_w);
     assert!(md.board_w > min.board_w);
 }

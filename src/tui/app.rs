@@ -5,12 +5,14 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use crate::core::{
-    ActionList, Coord, GameMode, InlineText, MatchSession, SearchStats, Side, MAX_GAME_ACTIONS,
+    ActionList, Coord, GameMode, InlineText, MatchSession, SearchStats, Side, TopologyKind,
+    MAX_GAME_ACTIONS,
 };
 
 use super::controller::default_cursor;
 use super::input::{decode_bytes, KeyEvent};
-use super::render::{render_ui, viewport_fits, GlyphMode, RenderModal, RenderView};
+use super::panel::PanelState;
+use super::render::{compute_layout_for, render_ui, GlyphMode, RenderModal, RenderView};
 use super::surface::ScreenBuffer;
 use super::terminal::{
     interrupt_requested, poll_read_bytes, take_resize_flag, terminal_size, PollRead, TerminalGuard,
@@ -67,6 +69,7 @@ pub struct TuiApp<F: SessionFactory> {
     pub(crate) next_agent_at: Instant,
     pub(crate) last_stats: Option<SearchStats>,
     pub(crate) status_note: InlineText<96>,
+    pub(crate) panel: PanelState,
     pub(crate) modal: ActiveModal,
     pub(crate) dirty: bool,
 }
@@ -86,7 +89,16 @@ impl<F: SessionFactory> TuiApp<F> {
         let cursor = default_cursor(session.game(), flipped);
         let geom = session.game().board().geometry();
         let screen = ScreenBuffer::new(width, height);
-        let too_small = !viewport_fits(screen.width(), screen.height(), geom.rows, geom.cols);
+        let is_inter = geom.topology == TopologyKind::Intersections;
+        let layout = compute_layout_for(
+            screen.width(),
+            screen.height(),
+            geom.rows,
+            geom.cols,
+            is_inter,
+        );
+        let too_small = layout.is_none();
+        let panel_vis = layout.is_some_and(|l| l.has_panel());
         let mut app = Self {
             factory,
             session,
@@ -107,6 +119,7 @@ impl<F: SessionFactory> TuiApp<F> {
             next_agent_at: Instant::now(),
             last_stats: None,
             status_note: InlineText::new(),
+            panel: PanelState::new(panel_vis),
             modal: ActiveModal::None,
             dirty: true,
         };
@@ -136,6 +149,12 @@ impl<F: SessionFactory> TuiApp<F> {
     #[inline]
     pub fn status_note(&self) -> &str {
         self.status_note.as_str()
+    }
+
+    /// Returns the right-side panel focus, expansion, and scroll state.
+    #[inline]
+    pub const fn panel(&self) -> &PanelState {
+        &self.panel
     }
 
     /// Returns true if an engine search is currently active on the worker thread.
@@ -221,12 +240,17 @@ impl<F: SessionFactory> TuiApp<F> {
 
     fn draw_into_buffer(&mut self) {
         let geom = self.session.game().board().geometry();
-        self.viewport_too_small = !viewport_fits(
+        let is_inter = geom.topology == TopologyKind::Intersections;
+        let layout = compute_layout_for(
             self.screen.width(),
             self.screen.height(),
             geom.rows,
             geom.cols,
+            is_inter,
         );
+        self.viewport_too_small = layout.is_none();
+        self.panel
+            .set_visible(layout.is_some_and(|l| l.has_panel()));
         let modal = match self.modal {
             ActiveModal::None => RenderModal::None,
             ActiveModal::Promotion { from, to } => {
@@ -250,9 +274,23 @@ impl<F: SessionFactory> TuiApp<F> {
             eve_delay_ms: self.eve_delay_ms,
             last_stats: self.last_stats,
             status_note: self.status_note.as_str(),
+            panel: &self.panel,
             modal,
         };
         render_ui(&mut self.screen, &view);
+    }
+
+    pub(crate) fn current_panel_height(&self) -> u16 {
+        let geom = self.session.game().board().geometry();
+        let is_inter = geom.topology == TopologyKind::Intersections;
+        compute_layout_for(
+            self.screen.width(),
+            self.screen.height(),
+            geom.rows,
+            geom.cols,
+            is_inter,
+        )
+        .map_or(0, |l| l.panel_h)
     }
 
     /// Advances asynchronous engine polling and scheduling without blocking.
@@ -348,6 +386,7 @@ impl<F: SessionFactory> TuiApp<F> {
         self.selected = None;
         self.legal_targets.clear();
         self.last_stats = None;
+        self.panel.reset_match_state();
         self.eve_paused = false;
         self.eve_step_pending = false;
         self.agent_halted = false;

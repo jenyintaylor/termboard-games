@@ -1,4 +1,4 @@
-//! Keyboard command controller for Vim navigation, Space select/act, `u` unselect, and modals.
+//! Keyboard command controller for Vim navigation, legal-target hopping, panel focus, and modals.
 
 use std::fmt::Write as _;
 use std::time::Instant;
@@ -10,6 +10,7 @@ use crate::core::{
 
 use super::app::{ActiveModal, SessionFactory, TuiApp, EVE_DELAY_STEP_MS, MAX_EVE_DELAY_MS};
 use super::input::KeyEvent;
+use super::panel::{panel_scroll_bounds, FocusTarget};
 use super::render::format_coord;
 
 impl<F: SessionFactory> TuiApp<F> {
@@ -50,14 +51,62 @@ impl<F: SessionFactory> TuiApp<F> {
             ActiveModal::None => {}
         }
 
+        let panel_h = self.current_panel_height();
+        self.panel.set_visible(panel_h > 0);
+        if self.panel.focus == FocusTarget::Panel {
+            return self.handle_panel_key(key, panel_h);
+        }
+
         match key {
             KeyEvent::Quit => return false,
+            KeyEvent::FocusRight => {
+                if self.panel.visible {
+                    self.panel.focus = FocusTarget::Panel;
+                }
+            }
             KeyEvent::Left => self.move_cursor(0, -1),
             KeyEvent::Right => self.move_cursor(0, 1),
             KeyEvent::Up => self.move_cursor(-1, 0),
             KeyEvent::Down => self.move_cursor(1, 0),
             KeyEvent::SelectConfirm => self.handle_space(),
             KeyEvent::Unselect | KeyEvent::Escape => self.clear_selection(),
+            other => return self.handle_global_key(other),
+        }
+        true
+    }
+
+    fn handle_panel_key(&mut self, key: KeyEvent, panel_h: u16) -> bool {
+        match key {
+            KeyEvent::Quit => return false,
+            KeyEvent::FocusLeft => self.panel.focus = FocusTarget::Board,
+            KeyEvent::FocusDown => self.panel.section = self.panel.section.next(),
+            KeyEvent::FocusUp => self.panel.section = self.panel.section.prev(),
+            KeyEvent::SelectConfirm => self.panel.expanded = !self.panel.expanded,
+            KeyEvent::Down => {
+                let (total, visible) =
+                    panel_scroll_bounds(self.session.game(), &self.panel, panel_h);
+                self.panel.scroll_by(1, total, visible);
+            }
+            KeyEvent::Up => {
+                let (total, visible) =
+                    panel_scroll_bounds(self.session.game(), &self.panel, panel_h);
+                self.panel.scroll_by(-1, total, visible);
+            }
+            KeyEvent::Unselect | KeyEvent::Escape => {
+                if self.panel.expanded {
+                    self.panel.expanded = false;
+                } else {
+                    self.panel.focus = FocusTarget::Board;
+                }
+            }
+            KeyEvent::Left | KeyEvent::Right | KeyEvent::FocusRight => {}
+            other => return self.handle_global_key(other),
+        }
+        true
+    }
+
+    fn handle_global_key(&mut self, key: KeyEvent) -> bool {
+        match key {
             KeyEvent::ModeMenu => {
                 self.worker.cancel_turn();
                 self.modal = ActiveModal::ModeSelect;

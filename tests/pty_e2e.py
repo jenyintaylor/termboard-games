@@ -184,6 +184,8 @@ def test_hvh_vim_controls_and_teardown() -> None:
     sess = PtySession(["--mode", "hvh"], 100, 32)
     sess.wait_for("termchess | Chess | HvH")
     sess.wait_for("Cursor: e2 (White Pawn)")
+    sess.wait_for("STATS & SCORE")
+    sess.wait_for("HISTORY")
 
     sess.send(b" ")
     sess.wait_for("Selected e2 (2 legal)")
@@ -195,6 +197,14 @@ def test_hvh_vim_controls_and_teardown() -> None:
     sess.send(b" kkk ")
     sess.wait_for("1. e4")
     sess.wait_for("Black to move")
+
+    sess.send(b"LKKK ")
+    sess.wait_for("STATS & SCORE [-]")
+    sess.send(b"uH")
+    sess.send(b"?")
+    sess.wait_for("H J K L")
+    sess.wait_for("HvH/EvH/EvE")
+    sess.send(b"\x1b")
 
     sess.send(b"r")
     sess.wait_for("Match restarted")
@@ -276,18 +286,24 @@ def test_eve_autonomous_pause_step_and_cancel() -> None:
 
 
 def test_live_resize_and_small_viewport() -> None:
-    """Verify SIGWINCH live resizing across xl, large, medium, small, minimum, and too-small."""
+    """Verify SIGWINCH live resizing across wide, compact, minimum, and too-small tiers."""
     sess = PtySession(["--mode", "hvh"], 160, 50)
     sess.wait_for("termchess | Chess | HvH")
+    sess.wait_for("STATS & SCORE")
 
     sess.resize(130, 42)
-    sess.wait_for("termchess | Chess | HvH")
+    sess.wait_for("STATS & SCORE")
 
     sess.resize(100, 32)
-    sess.wait_for("termchess | Chess | HvH")
+    sess.wait_for("STATS & SCORE")
+    sess.send(b"LK ")
+    sess.wait_for("LAST EVENT [-]")
 
     sess.resize(80, 24)
     sess.wait_for("termchess | Chess | HvH")
+    sess.wait_for("Cursor: e2 (White Pawn)")
+    if "STATS & SCORE" in sess.screen.text():
+        raise AssertionError("Expected right panel hidden at 80x24")
 
     sess.resize(30, 21)
     sess.wait_for("Chess | HvH")
@@ -341,15 +357,22 @@ def test_fail_closed_cli() -> None:
         if flag == "--ascii" and "K" not in snap.stdout:
             raise AssertionError("Expected ASCII king glyph in --ascii output")
 
-    for flag, val in (("--width", "65535"), ("--width", "0"), ("--height", "999"), ("--mode", "avh"), ("--mode", "ava"), ("--ava-delay-ms", "10")):
-        bad_dim = subprocess.run(
+    for flag, val in (
+        ("--width", "65535"),
+        ("--width", "0"),
+        ("--height", "999"),
+        ("--mode", "avh"),
+        ("--mode", "ava"),
+        ("--ava-delay-ms", "10"),
+    ):
+        bad_arg = subprocess.run(
             [BIN, flag, val, "--once"],
             capture_output=True,
             text=True,
             check=False,
         )
-        if bad_dim.returncode != 2:
-            raise AssertionError(f"Expected fail-closed {flag} {val}, got {bad_dim}")
+        if bad_arg.returncode != 2:
+            raise AssertionError(f"Expected fail-closed {flag} {val}, got {bad_arg}")
 
 
 def test_pty_hangup_eof_exits_cleanly() -> None:
