@@ -8,9 +8,14 @@ use termchess::chess::{
     START_FEN,
 };
 use termchess::core::{
-    ActionList, Board, GameMode, GameStatus, HumanPlayer, MatchSession, SearchLimits, Side,
+    Action, ActionList, Board, Coord, Game, GameMode, GameStatus, HumanPlayer, MatchSession,
+    Player, SearchLimits, Side, MAX_GAME_ACTIONS,
 };
 use termchess::engine::SearchEngine;
+use termchess::go::{
+    generate_legal_actions, score_board, GoAgent, GoBoard, GoGame, GoSize, DEFAULT_KOMI_HALVES,
+    MAX_BOARD_CELLS,
+};
 use termchess::tui::{
     Color, GlyphMode, KeyEvent, ScreenBuffer, SessionFactory, Style, TuiApp, TuiConfig,
 };
@@ -161,5 +166,54 @@ fn chess_engine_and_tui_steady_state_perform_zero_heap_allocations() {
         resize_after - resize_before,
         0,
         "expected zero heap allocations on worst-case full-screen style-transition repaints after resize"
+    );
+
+    assert_go_hotpaths_perform_zero_heap_allocations();
+}
+
+fn assert_go_hotpaths_perform_zero_heap_allocations() {
+    let mut game = GoGame::with_size(GoSize::Nine);
+    for (r, c) in [(2, 2), (6, 6), (2, 6), (6, 2), (4, 4), (4, 5)] {
+        game.apply_action(Action::Place {
+            at: Coord::new(r, c),
+        })
+        .expect("opening move legal");
+    }
+
+    let mut go_moves = ActionList::<MAX_GAME_ACTIONS>::new();
+    let mut cap_buf = [0u16; MAX_BOARD_CELLS];
+    let mut scratch_board: GoBoard = *game.board_ref();
+    let mut go_agent = GoAgent::new(
+        "ZeroAllocGo",
+        Side::First,
+        SearchLimits {
+            max_depth: 2,
+            max_time_ms: 250,
+            max_nodes: 2_000,
+        },
+        1,
+    );
+    let cancel = AtomicBool::new(false);
+
+    let go_before = ALLOC_COUNT.load(Ordering::SeqCst);
+    game.legal_actions_into(&mut go_moves);
+    generate_legal_actions(game.board_ref(), game.position_hashes(), &mut go_moves);
+    let undo = scratch_board
+        .play_place(Coord::new(3, 5), &mut cap_buf)
+        .expect("scratch placement legal");
+    let score = score_board(&scratch_board, DEFAULT_KOMI_HALVES);
+    scratch_board.unmake_move(undo, &cap_buf);
+    let decision = go_agent
+        .choose_action(&game, &cancel)
+        .expect("GoAgent decision");
+    let go_after = ALLOC_COUNT.load(Ordering::SeqCst);
+
+    assert!(go_moves.len() > 10);
+    assert_eq!(score.komi_halves, DEFAULT_KOMI_HALVES);
+    assert!(decision.stats.nodes > 0);
+    assert_eq!(
+        go_after - go_before,
+        0,
+        "expected zero heap allocations in Go legal movegen, placement/capture, scoring, and GoAgent search"
     );
 }
