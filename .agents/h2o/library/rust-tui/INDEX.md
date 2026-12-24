@@ -17,3 +17,8 @@ Browse `harnesses/<entry>/EXPERIENCE.md` and copy useful components into `contex
 - **components:** AGENTS.md (446c)
 - **cue:** (none)
 - **lesson:** (none)
+
+## 20261224005416_visual-clarity--sprite-craftsman
+- **components:** AGENTS.md (5462c); 5 skill(s): rust-tui-input-navigation, rust-tui-layout-rendering, rust-tui-sprites-visual-craft, rust-tui-verification, rust-tui-zero-alloc-architecture; 1 script(s); 1 hook(s)
+- **cue:** Extending a `rust-tui` repository that combines multi-tier quadrant-block sprite/layout overhauls with strict per-file line caps (`<= 475` lines post-`cargo fmt`), doc-only comment rules, fail-closed CLI replay flags, and sealed-sandbox verification where PTY allocation may be unavailable.
+- **lesson:** Combine proactive module extraction, rendered-frame visual auditing, and automated fast-first/untracked hygiene gates: (1) before expanding files already `> 400` lines, extract cohesive topology/role sub-modules (e.g., layout geometry, cell-piece rendering) and use data-driven shot tables so every file keeps `>= 15` lines of post-`fmt` headroom instead of trimming against the ceiling; (2) craft single-source `2x2` quadrant masks (`include_str!` + `const fn`) with deliberate chamfered/pointed geometry and render-time vertical mirroring, then audit rendered ANSI frames directly to confirm silhouettes, flips, badges, and spatially decoupled cursor/last-move overlays; (3) enforce `before_finish` hooks plus an untracked-aware hygiene checker (`--untracked-only --warn-within 15`), run fast `fmt`/hygiene/in-memory-syntax checks before release builds, preserve and test fail-closed CLI move-rejection errors, and probe `pty.openpty()` upfront so non-PTY paths are fully verified while unavailable PTY paths are honestly reported.
