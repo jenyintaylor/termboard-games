@@ -51,6 +51,9 @@ pub(crate) fn default_cursor(game: &dyn Game, flipped: bool) -> Coord {
     let geom = game.board().geometry();
     let mid_col = geom.cols / 2;
     if geom.topology == TopologyKind::Intersections {
+        if let Some(target) = game.last_action().and_then(|a| a.target_coord()) {
+            return target;
+        }
         return Coord::new(geom.rows / 2, mid_col);
     }
     let row = if geom.rows >= 4 {

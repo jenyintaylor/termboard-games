@@ -2,19 +2,18 @@
 
 use std::fmt::Write as _;
 
-use crate::core::{Action, Coord, InlineText, PieceView, Side};
+use crate::core::{Action, Board, Coord, InlineText};
 
-use super::render::{GlyphMode, Layout, RenderView};
-use super::sprites::render_sprite;
+use super::cell_pieces::{render_cell_piece, PieceDrawCtx};
+use super::render::{Layout, RenderView};
 use super::surface::{Color, ScreenBuffer, Style};
-use super::widgets::{ACCENT_FG, ALERT_FG, CURSOR_FG, GOOD_FG, WARN_FG};
+use super::widgets::{ACCENT_FG, ALERT_FG, CURSOR_FG, GOOD_FG};
 
 pub use super::intersection_board::render_intersection_board;
 
-const BLACK_PIECE_FG: Color = Color::Ansi(6);
-const PROMOTED_SECOND_FG: Color = Color::Ansi(13);
-/// Muted dark charcoal background used to shade dark board squares.
+/// Muted dark charcoal background used to shade dark board squares on checkerboard grids.
 pub const DARK_SQUARE_BG: Color = Color::Indexed(236);
+const GRID_MARKER_FG: Color = Color::Indexed(245);
 
 /// Renders any cell-based board dynamically scaled to `layout.cell_w x layout.cell_h`.
 pub fn render_cell_board(buf: &mut ScreenBuffer, layout: &Layout, view: &RenderView<'_>) {
@@ -30,10 +29,12 @@ pub fn render_cell_board(buf: &mut ScreenBuffer, layout: &Layout, view: &RenderV
     let origin_y = layout.board_y + if layout.framed { 1 } else { 0 };
     let border_style = Style::plain().dim();
     let ascii = view.glyphs.is_ascii();
+    let checkerboard = board.has_checkerboard();
 
     if layout.grid_lines {
         draw_grid_frame(
             buf,
+            board,
             origin_x - 1,
             layout.board_y,
             rows,
@@ -42,6 +43,7 @@ pub fn render_cell_board(buf: &mut ScreenBuffer, layout: &Layout, view: &RenderV
             ch,
             border_style,
             ascii,
+            view.flipped,
         );
     } else if layout.framed {
         let fw = cols * cw + 2;
@@ -82,7 +84,18 @@ pub fn render_cell_board(buf: &mut ScreenBuffer, layout: &Layout, view: &RenderV
             let coord = Coord::new(board_r as u8, board_c as u8);
             let sq_x = origin_x + disp_c * stride_x;
             render_square(
-                buf, view, coord, sq_x, sq_y, cw, ch, center_dx, center_dy, last_act, check_sq,
+                buf,
+                view,
+                coord,
+                sq_x,
+                sq_y,
+                cw,
+                ch,
+                center_dx,
+                center_dy,
+                last_act,
+                check_sq,
+                checkerboard,
             );
         }
     }
@@ -113,8 +126,9 @@ fn render_square(
     center_dy: u16,
     last_act: Option<Action>,
     check_sq: Option<Coord>,
+    checkerboard: bool,
 ) {
-    let is_light = (coord.row + coord.col).is_multiple_of(2);
+    let is_light = !checkerboard || (coord.row + coord.col).is_multiple_of(2);
     let sq_bg = if is_light {
         Color::Default
     } else {
@@ -144,34 +158,15 @@ fn render_square(
     buf.fill_rect(sq_x, sq_y, cw, ch, ' ', Style::plain().with_bg(sq_bg));
 
     if let Some(pv) = piece {
-        let draw_w = (ch.saturating_mul(2)).min(cw);
-        let sprite = if view.glyphs == GlyphMode::Nerd && ch >= 3 && cw >= 5 {
-            pv.sprite_for(draw_w, ch)
-        } else {
-            None
+        let ctx = PieceDrawCtx {
+            glyphs: view.glyphs,
+            flipped: view.flipped,
+            is_cursor,
+            is_selected,
+            is_check,
+            sq_bg,
         };
-        if let Some(mask) = sprite {
-            let draw_x = sq_x + (cw - draw_w) / 2;
-            let pstyle = piece_style(pv, view.glyphs, is_check, is_selected, true, sq_bg);
-            render_sprite(buf, mask, draw_x, sq_y, draw_w, ch, pstyle, sq_bg);
-        } else {
-            let glyph = display_glyph(pv, view.glyphs);
-            let mut pstyle = piece_style(pv, view.glyphs, is_check, is_selected, false, sq_bg);
-            if cw < 3 {
-                if is_cursor {
-                    pstyle = pstyle.with_fg(CURSOR_FG).with_bg(sq_bg).bold().reverse();
-                } else if is_selected {
-                    pstyle = pstyle.with_fg(GOOD_FG).with_bg(sq_bg).bold().reverse();
-                }
-            }
-            if pv.promoted && pv.sprite.is_none() && cw >= 4 {
-                let gx = if cw == 4 { sq_x + 2 } else { sq_x + center_dx };
-                buf.put(gx.saturating_sub(1), sq_y + center_dy, '+', pstyle);
-                buf.put(gx, sq_y + center_dy, glyph, pstyle);
-            } else {
-                buf.put(sq_x + center_dx, sq_y + center_dy, glyph, pstyle);
-            }
-        }
+        render_cell_piece(buf, pv, sq_x, sq_y, cw, ch, center_dx, center_dy, ctx);
     } else if is_target {
         let marker = if ascii { '*' } else { '●' };
         let mut tstyle = Style::plain().with_fg(GOOD_FG).with_bg(sq_bg).bold();
@@ -180,7 +175,7 @@ fn render_square(
         }
         buf.put(sq_x + center_dx, sq_y + center_dy, marker, tstyle);
     } else if cw < 3 {
-        let fill = if is_light { '.' } else { ' ' };
+        let fill = if checkerboard && is_light { '.' } else { ' ' };
         let st = if is_cursor {
             Style::plain()
                 .with_fg(CURSOR_FG)
@@ -211,6 +206,7 @@ fn render_square(
 #[allow(clippy::too_many_arguments)]
 fn draw_grid_frame(
     buf: &mut ScreenBuffer,
+    board: &dyn Board,
     x: u16,
     y: u16,
     rows: u16,
@@ -219,12 +215,14 @@ fn draw_grid_frame(
     ch: u16,
     style: Style,
     ascii: bool,
+    flipped: bool,
 ) {
     let (tl, tm, tr, ml, mm, mr, bl, bm, br, hz, vt) = if ascii {
         ('+', '+', '+', '+', '+', '+', '+', '+', '+', '-', '|')
     } else {
         ('┌', '┬', '┐', '├', '┼', '┤', '└', '┴', '┘', '─', '│')
     };
+    let marker_style = Style::plain().with_fg(GRID_MARKER_FG);
     let stride_x = cw + 1;
     let stride_y = ch + 1;
     let right_x = x + cols * stride_x;
@@ -238,9 +236,16 @@ fn draw_grid_frame(
         } else {
             (ml, mm, mr)
         };
+        let board_r_edge = if flipped { rows - r } else { r };
         for c in 0..cols {
             let cx = x + c * stride_x;
-            buf.put(cx, ry, if c == 0 { l } else { m }, style);
+            let board_c_edge = if flipped { cols - c } else { c };
+            let interior = r > 0 && r < rows && c > 0;
+            if !ascii && interior && board.is_grid_marker(board_r_edge as u8, board_c_edge as u8) {
+                buf.put(cx, ry, '•', marker_style);
+            } else {
+                buf.put(cx, ry, if c == 0 { l } else { m }, style);
+            }
             for dx in 1..=cw {
                 buf.put(cx + dx, ry, hz, style);
             }
@@ -316,11 +321,13 @@ fn draw_square_markers(
         } else {
             draw_corners(buf, sq_x, sq_y, cw, ch, 'x', st);
         }
-    } else if vis.last && !vis.cursor {
+    } else if vis.last {
         let st = Style::plain().with_fg(ACCENT_FG).with_bg(vis.bg).bold();
         if ch == 1 {
-            buf.put(sq_x, sq_y, '(', st);
-            buf.put(sq_x + cw - 1, sq_y, ')', st);
+            if !vis.cursor {
+                buf.put(sq_x, sq_y, '(', st);
+                buf.put(sq_x + cw - 1, sq_y, ')', st);
+            }
         } else {
             draw_corners(buf, sq_x, sq_y, cw, ch, last_ch, st);
         }
@@ -328,7 +335,7 @@ fn draw_square_markers(
 
     if vis.cursor {
         let cs = Style::plain().with_fg(CURSOR_FG).with_bg(vis.bg).bold();
-        if ch >= 3 && !vis.check && !vis.capture && !vis.selected {
+        if ch >= 3 && !vis.check && !vis.capture && !vis.selected && !vis.last {
             draw_corners(buf, sq_x, sq_y, cw, ch, '+', cs);
         }
         buf.put(sq_x, sq_y + center_dy, '[', cs);
@@ -356,52 +363,9 @@ const fn map_axis(display: u16, len: u16, flipped: bool) -> u16 {
     }
 }
 
-#[inline]
-fn display_glyph(pv: PieceView, glyphs: GlyphMode) -> char {
-    match glyphs {
-        GlyphMode::Nerd => pv.nerd.chars().next().unwrap_or(pv.ascii),
-        GlyphMode::Unicode => pv.unicode.chars().next().unwrap_or(pv.ascii),
-        GlyphMode::Ascii => pv.ascii,
-    }
-}
-
 fn draw_corners(buf: &mut ScreenBuffer, x: u16, y: u16, w: u16, h: u16, ch: char, style: Style) {
     buf.put(x, y, ch, style);
     buf.put(x + w - 1, y, ch, style);
     buf.put(x, y + h - 1, ch, style);
     buf.put(x + w - 1, y + h - 1, ch, style);
-}
-
-fn piece_style(
-    pv: PieceView,
-    glyphs: GlyphMode,
-    is_check: bool,
-    is_selected: bool,
-    is_sprite: bool,
-    sq_bg: Color,
-) -> Style {
-    if is_check {
-        return Style::plain().with_fg(ALERT_FG).with_bg(sq_bg).bold();
-    }
-    if is_selected {
-        let st = Style::plain().with_fg(GOOD_FG).with_bg(sq_bg).bold();
-        return if is_sprite { st } else { st.reverse() };
-    }
-    if pv.promoted && pv.sprite.is_none() {
-        return match pv.side {
-            Side::First => Style::plain().with_fg(WARN_FG).with_bg(sq_bg).bold(),
-            Side::Second => Style::plain()
-                .with_fg(PROMOTED_SECOND_FG)
-                .with_bg(sq_bg)
-                .bold(),
-        };
-    }
-    match (glyphs, pv.side) {
-        (_, Side::First) => Style::plain().with_bg(sq_bg).bold(),
-        (GlyphMode::Nerd, Side::Second) => Style::plain().with_fg(BLACK_PIECE_FG).with_bg(sq_bg),
-        (_, Side::Second) if pv.sprite.is_none() => {
-            Style::plain().with_fg(BLACK_PIECE_FG).with_bg(sq_bg)
-        }
-        (_, Side::Second) => Style::plain().with_bg(sq_bg),
-    }
 }

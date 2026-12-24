@@ -3,12 +3,14 @@
 pub mod app;
 mod app_runtime;
 pub mod boards;
+mod cell_pieces;
 pub mod controller;
 mod controller_nav;
 mod controller_screens;
 pub mod input;
 pub mod instructions_render;
 mod intersection_board;
+mod layout;
 pub mod menu_render;
 mod modals;
 pub mod panel;

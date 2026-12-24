@@ -63,7 +63,7 @@ pub fn render_bottom_strip(
         layout.file_y
     };
 
-    if moves_y > content_bottom {
+    if !layout.has_panel() && moves_y > content_bottom {
         render_recent_moves(buf, align_x, moves_y, span_w, view);
     }
 
