@@ -23,7 +23,7 @@ Follow every doc and directory-level `AGENTS.md` relevant to the paths you touch
 
 Additional repo landmarks:
 - [`Makefile`](Makefile) & [`Dockerfile`](Dockerfile) — containerized build, check, PTY, benchmark, screenshot, and audit entrypoints (compiled binary runs standalone without Docker).
-- [`.agents/h2o/library/`](.agents/h2o/library/) — project-scoped `h2o` evolved harness library; never silently promote entries to shared global libraries.
+- `h2o` runs, libraries, and living distilled skills are stored centrally outside this repository under `~/.gemini/h2o/repos/termchess/`.
 
 ---
 
