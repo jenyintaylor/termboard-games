@@ -10,8 +10,10 @@ import re
 import select
 import struct
 import subprocess
+import sys
 import termios
 import time
+import unicodedata
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -225,6 +227,25 @@ def verify_bg_continuity(vt: ColorVt, cols: int, rows: int, label: str) -> None:
         raise AssertionError(f"{label}: expected shaded dark square cells (xterm 236)")
 
 
+def verify_zero_tofu_glyphs(vt: ColorVt, cols: int, rows: int, label: str) -> None:
+    """Assert every emitted non-space glyph is single-width and present in the font stack."""
+    font_reg = ImageFont.truetype(FONT_PATH, 16)
+    font_nf = ImageFont.truetype(NF_FONT_PATH, 18) if Path(NF_FONT_PATH).exists() else font_reg
+    checked: set[str] = set()
+    for r in range(rows):
+        for c in range(cols):
+            ch, _fg, _bg, _bold = vt.grid[r][c]
+            if ch == " " or ch in checked:
+                continue
+            checked.add(ch)
+            ea = unicodedata.east_asian_width(ch)
+            if ea in ("W", "F"):
+                raise AssertionError(f"{label}: wide glyph {ch!r} (U+{ord(ch):04X}) at ({c},{r})")
+            font = font_nf if is_nerd_glyph(ch) else font_reg
+            if font.getmask(ch).getbbox() is None:
+                raise AssertionError(f"{label}: tofu/missing glyph {ch!r} (U+{ord(ch):04X})")
+
+
 def capture_once(args: list[str], cols: int, rows: int, out_path: Path, check_bg: bool = True) -> None:
     """Capture a single --once frame from termchess and save it as PNG."""
     raw = subprocess.check_output(
@@ -233,6 +254,7 @@ def capture_once(args: list[str], cols: int, rows: int, out_path: Path, check_bg
     )
     vt = ColorVt(cols, rows)
     vt.feed(raw)
+    verify_zero_tofu_glyphs(vt, cols, rows, out_path.name)
     if check_bg:
         verify_bg_continuity(vt, cols, rows, out_path.name)
     vt.save_png(out_path)
@@ -263,6 +285,7 @@ def capture_pty_interaction(args: list[str], keys: bytes, cols: int, rows: int, 
     drain(0.25)
     os.write(master, keys)
     drain(0.65)
+    verify_zero_tofu_glyphs(vt, cols, rows, out_path.name)
     if check_bg:
         verify_bg_continuity(vt, cols, rows, out_path.name)
     vt.save_png(out_path)
@@ -273,7 +296,8 @@ def capture_pty_interaction(args: list[str], keys: bytes, cols: int, rows: int, 
 
 
 def main() -> int:
-    """Generate visual verification screenshots across modes, panel states, and viewports."""
+    """Generate visual verification screenshots across games, menus, instructions, and viewports."""
+    once_only = "--once-only" in sys.argv[1:]
     for old_name in ("04_ava_check_80x24.png", "06_avh_live_moves_100x32.png", "07_min_viewport_24x12.png"):
         old_path = OUT_DIR / old_name
         if old_path.exists():
@@ -282,13 +306,6 @@ def main() -> int:
     capture_once(["--mode", "hvh"], 160, 50, OUT_DIR / "00_hvh_xxl_160x50.png")
     capture_once(["--mode", "hvh"], 130, 42, OUT_DIR / "01_hvh_xl_130x42.png")
     capture_once(["--mode", "hvh"], 100, 32, OUT_DIR / "02_hvh_start_100x32.png")
-    capture_pty_interaction(
-        ["--mode", "hvh"],
-        b" ",
-        100,
-        32,
-        OUT_DIR / "03_hvh_selected_pty_100x32.png",
-    )
     capture_once(
         [
             "--mode",
@@ -301,29 +318,123 @@ def main() -> int:
         OUT_DIR / "04_eve_check_80x24.png",
     )
     capture_once(["--mode", "hvh"], 44, 14, OUT_DIR / "05_small_viewport_44x14.png", check_bg=False)
-    capture_pty_interaction(
-        ["--mode", "evh", "--side", "white", "--depth", "4", "--time-ms", "120", "--tt-mb", "2"],
-        b" k ",
-        100,
-        32,
-        OUT_DIR / "06_evh_live_moves_100x32.png",
-    )
     capture_once(["--mode", "hvh"], 30, 21, OUT_DIR / "07_min_viewport_30x21.png")
-    capture_pty_interaction(
-        ["--mode", "evh", "--side", "white", "--depth", "4", "--time-ms", "120", "--tt-mb", "2"],
-        b" k LKKK ",
-        100,
-        32,
-        OUT_DIR / "08_panel_expanded_100x32.png",
-    )
-    capture_pty_interaction(
-        ["--mode", "hvh"],
-        b"?",
-        100,
-        32,
-        OUT_DIR / "09_help_modal_100x32.png",
-    )
     capture_once(["--mode", "hvh"], 24, 12, OUT_DIR / "10_too_small_24x12.png", check_bg=False)
+
+    capture_once(["--menu"], 100, 32, OUT_DIR / "11_main_menu_100x32.png", check_bg=False)
+    capture_once(
+        ["--menu", "--game", "go", "--board-size", "13"],
+        100,
+        32,
+        OUT_DIR / "12_main_menu_go_100x32.png",
+        check_bg=False,
+    )
+    capture_once(
+        ["--instructions", "--game", "chess"],
+        100,
+        32,
+        OUT_DIR / "13_instructions_chess_100x32.png",
+        check_bg=False,
+    )
+    capture_once(
+        ["--instructions", "--game", "shogi"],
+        100,
+        32,
+        OUT_DIR / "14_instructions_shogi_100x32.png",
+        check_bg=False,
+    )
+    capture_once(
+        ["--instructions", "--game", "go"],
+        100,
+        32,
+        OUT_DIR / "15_instructions_go_100x32.png",
+        check_bg=False,
+    )
+    capture_once(
+        ["--game", "shogi", "--mode", "hvh"],
+        100,
+        32,
+        OUT_DIR / "16_shogi_start_100x32.png",
+    )
+    capture_once(
+        [
+            "--game",
+            "shogi",
+            "--mode",
+            "hvh",
+            "--fen",
+            "lnsgk2nl/1r4gs1/p1ppp2pp/1p4p2/7P1/2P6/PP1PP+b2P/1+R5S1/LNSGK1GNL b BP2p 15",
+        ],
+        100,
+        32,
+        OUT_DIR / "17_shogi_midgame_hand_100x32.png",
+    )
+    capture_once(
+        ["--game", "go", "--board-size", "9", "--mode", "hvh"],
+        100,
+        32,
+        OUT_DIR / "18_go_9x9_100x32.png",
+        check_bg=False,
+    )
+    capture_once(
+        ["--game", "go", "--board-size", "13", "--mode", "hvh"],
+        100,
+        32,
+        OUT_DIR / "19_go_13x13_100x32.png",
+        check_bg=False,
+    )
+
+    if not once_only:
+        capture_pty_interaction(
+            ["--mode", "hvh"],
+            b" ",
+            100,
+            32,
+            OUT_DIR / "03_hvh_selected_pty_100x32.png",
+        )
+        capture_pty_interaction(
+            ["--mode", "evh", "--side", "white", "--depth", "4", "--time-ms", "120", "--tt-mb", "2"],
+            b" k ",
+            100,
+            32,
+            OUT_DIR / "06_evh_live_moves_100x32.png",
+        )
+        capture_pty_interaction(
+            ["--mode", "evh", "--side", "white", "--depth", "4", "--time-ms", "120", "--tt-mb", "2"],
+            b" k LKKK ",
+            100,
+            32,
+            OUT_DIR / "08_panel_expanded_100x32.png",
+        )
+        capture_pty_interaction(
+            ["--mode", "hvh"],
+            b"?",
+            100,
+            32,
+            OUT_DIR / "09_help_modal_100x32.png",
+        )
+        capture_pty_interaction(
+            ["--game", "go", "--board-size", "9", "--mode", "hvh"],
+            b"  h j ",
+            100,
+            32,
+            OUT_DIR / "20_go_9x9_live_pty_100x32.png",
+            check_bg=False,
+        )
+        capture_pty_interaction(
+            [
+                "--game",
+                "shogi",
+                "--mode",
+                "hvh",
+                "--fen",
+                "lnsgk2nl/1r4gs1/p1ppp2pp/1p4p2/7P1/2P6/PP1PP+b2P/1+R5S1/LNSGK1GNL b BP2p 15",
+            ],
+            b"d",
+            100,
+            32,
+            OUT_DIR / "21_shogi_drop_modal_pty_100x32.png",
+        )
 
     for p in sorted(OUT_DIR.glob("*.png")):
         print(f"SHOT: {p} ({p.stat().st_size} bytes)")

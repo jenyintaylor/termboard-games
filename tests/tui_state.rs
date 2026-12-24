@@ -305,6 +305,74 @@ fn quit_works_on_too_small_viewport_even_when_modal_is_open() {
 }
 
 #[test]
+fn quit_exits_from_mode_and_help_modals_while_q_promotes_to_queen() {
+    let mut mode_app = TuiApp::new(
+        ChessFactory { fen: None },
+        TuiConfig {
+            mode: GameMode::HvH,
+            glyphs: GlyphMode::Ascii,
+            flipped: false,
+            eve_delay_ms: 0,
+        },
+        100,
+        32,
+    );
+    assert!(mode_app.handle_key(KeyEvent::ModeMenu));
+    assert!(
+        !mode_app.handle_key(KeyEvent::Quit),
+        "q must exit cleanly from ModeSelect modal"
+    );
+
+    let mut help_app = TuiApp::new(
+        ChessFactory { fen: None },
+        TuiConfig {
+            mode: GameMode::HvH,
+            glyphs: GlyphMode::Ascii,
+            flipped: false,
+            eve_delay_ms: 0,
+        },
+        100,
+        32,
+    );
+    assert!(help_app.handle_key(KeyEvent::ToggleHelp));
+    assert!(
+        !help_app.handle_key(KeyEvent::Quit),
+        "q must exit cleanly from Help modal"
+    );
+
+    let mut promo_app = TuiApp::new(
+        ChessFactory {
+            fen: Some("4k3/P7/8/8/8/8/8/4K3 w - - 0 1".to_string()),
+        },
+        TuiConfig {
+            mode: GameMode::HvH,
+            glyphs: GlyphMode::Ascii,
+            flipped: false,
+            eve_delay_ms: 0,
+        },
+        100,
+        32,
+    );
+    while promo_app.cursor().col > 0 {
+        assert!(promo_app.handle_key(KeyEvent::Left));
+    }
+    while promo_app.cursor().row > 1 {
+        assert!(promo_app.handle_key(KeyEvent::Up));
+    }
+    assert!(promo_app.handle_key(KeyEvent::SelectConfirm));
+    assert!(promo_app.handle_key(KeyEvent::SelectConfirm));
+    assert!(
+        promo_app.handle_key(KeyEvent::Quit),
+        "q must remain bound to Queen promotion inside Promotion modal"
+    );
+    assert_eq!(promo_app.session().game().ply_count(), 1);
+    assert_eq!(
+        promo_app.session().game().history()[0].notation.as_str(),
+        "a8=Q+"
+    );
+}
+
+#[test]
 fn screen_buffer_clamps_extreme_dimensions_without_oom() {
     let mut buf = ScreenBuffer::new(u16::MAX, u16::MAX);
     assert_eq!(buf.width(), MAX_SURFACE_COLS);

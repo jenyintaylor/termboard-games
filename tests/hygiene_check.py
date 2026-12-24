@@ -10,14 +10,25 @@ import tokenize
 
 MAX_LINES = 475
 SKIP_FILES = {"Cargo.lock"}
+BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".ttf", ".otf", ".woff"}
 HOME_PATH_RE = re.compile(r"(/home/[A-Za-z0-9._-]+|~/[A-Za-z0-9._-]+)")
-FORBIDDEN_LAYER_RE = re.compile(r"\bcrate::(chess|engine)\b")
+FORBIDDEN_LAYER_RE = re.compile(r"\bcrate::(chess|engine|go|shogi)\b")
 
 
-def tracked_files() -> list[Path]:
-    """Return all git-tracked files in the repository."""
-    out = subprocess.check_output(["git", "ls-files"], text=True)
-    return [Path(line) for line in out.splitlines() if line.strip()]
+def audited_files() -> list[Path]:
+    """Return all git-tracked and untracked non-ignored files in the repository."""
+    tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+    untracked = subprocess.check_output(
+        ["git", "ls-files", "--others", "--exclude-standard"], text=True
+    ).splitlines()
+    seen: set[str] = set()
+    result: list[Path] = []
+    for line in tracked + untracked:
+        item = line.strip()
+        if item and item not in seen:
+            seen.add(item)
+            result.append(Path(item))
+    return result
 
 
 def find_rust_inline_comments(text: str) -> list[int]:
@@ -179,10 +190,10 @@ def check_cargo_zero_deps(errors: list[str]) -> None:
 def main() -> int:
     """Run all standing hygiene audits and report every violation."""
     errors: list[str] = []
-    files = tracked_files()
+    files = audited_files()
 
     for path in files:
-        if path.name in SKIP_FILES or not path.exists():
+        if path.name in SKIP_FILES or path.suffix.lower() in BINARY_SUFFIXES or not path.exists():
             continue
         raw = path.read_text(encoding="utf-8", errors="replace")
         lines = raw.splitlines()
@@ -210,7 +221,9 @@ def main() -> int:
             if path.parts[1] in ("core", "tui"):
                 for lineno, line in enumerate(lines, 1):
                     if FORBIDDEN_LAYER_RE.search(line):
-                        errors.append(f"{path}:{lineno}: forbidden dependency on chess/engine")
+                        errors.append(
+                            f"{path}:{lineno}: forbidden dependency on chess/engine/go/shogi"
+                        )
 
     check_cargo_zero_deps(errors)
 

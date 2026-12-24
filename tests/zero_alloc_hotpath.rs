@@ -12,6 +12,7 @@ use termchess::core::{
     Player, SearchLimits, Side, MAX_GAME_ACTIONS,
 };
 use termchess::engine::SearchEngine;
+use termchess::factory::{GameKind, MultiGameFactory};
 use termchess::go::{
     generate_legal_actions, score_board, GoAgent, GoBoard, GoGame, GoSize, DEFAULT_KOMI_HALVES,
     MAX_BOARD_CELLS,
@@ -21,7 +22,8 @@ use termchess::shogi::{
     is_square_attacked, ShogiAgent, ShogiBoard, ShogiGame,
 };
 use termchess::tui::{
-    Color, GlyphMode, KeyEvent, ScreenBuffer, SessionFactory, Style, TuiApp, TuiConfig,
+    Color, GlyphMode, KeyEvent, ScreenBuffer, SessionFactory, StartConfig, StartScreen, Style,
+    TuiApp, TuiConfig,
 };
 
 struct CountingAlloc;
@@ -174,6 +176,7 @@ fn chess_engine_and_tui_steady_state_perform_zero_heap_allocations() {
 
     assert_go_hotpaths_perform_zero_heap_allocations();
     assert_shogi_hotpaths_perform_zero_heap_allocations();
+    assert_multigame_tui_hotpaths_perform_zero_heap_allocations();
 }
 
 fn assert_go_hotpaths_perform_zero_heap_allocations() {
@@ -263,5 +266,124 @@ fn assert_shogi_hotpaths_perform_zero_heap_allocations() {
         shogi_after - shogi_before,
         0,
         "expected zero heap allocations in Shogi legal movegen/dropgen, make/unmake, attack/check, notation, and ShogiAgent search"
+    );
+}
+
+fn assert_multigame_tui_hotpaths_perform_zero_heap_allocations() {
+    let base_cfg = TuiConfig {
+        mode: GameMode::HvH,
+        glyphs: GlyphMode::Nerd,
+        flipped: false,
+        eve_delay_ms: 0,
+    };
+
+    let mut menu_app = TuiApp::new_with_start(
+        MultiGameFactory::new(SearchLimits::default(), 1),
+        base_cfg,
+        StartConfig {
+            screen: StartScreen::MainMenu,
+            game_index: 0,
+            board_size: 0,
+        },
+        100,
+        32,
+    );
+    let _ = menu_app.render_diff_frame(100, 32);
+    let menu_before = ALLOC_COUNT.load(Ordering::SeqCst);
+    for key in [
+        KeyEvent::Right,
+        KeyEvent::Right,
+        KeyEvent::Down,
+        KeyEvent::Right,
+        KeyEvent::Down,
+        KeyEvent::Right,
+        KeyEvent::Instructions,
+        KeyEvent::Down,
+        KeyEvent::Down,
+        KeyEvent::Digit(2),
+        KeyEvent::Down,
+        KeyEvent::Digit(3),
+        KeyEvent::Down,
+        KeyEvent::Escape,
+    ] {
+        assert!(menu_app.handle_key(key));
+        let _ = menu_app.render_diff_frame(100, 32);
+    }
+    let menu_after = ALLOC_COUNT.load(Ordering::SeqCst);
+    assert_eq!(
+        menu_after - menu_before,
+        0,
+        "expected zero steady-state allocations across Main Menu and Instructions screens"
+    );
+
+    let mut shogi_factory = MultiGameFactory::new(SearchLimits::default(), 1);
+    shogi_factory.shogi_sfen =
+        Some("lnsgk2nl/1r4gs1/p1ppp2pp/1p4p2/7P1/2P6/PP1PP+b2P/1+R5S1/LNSGK1GNL b BP2p 15".into());
+    let mut shogi_app = TuiApp::new_with_start(
+        shogi_factory,
+        base_cfg,
+        StartConfig {
+            screen: StartScreen::Match,
+            game_index: GameKind::Shogi.index(),
+            board_size: 0,
+        },
+        100,
+        32,
+    );
+    let _ = shogi_app.render_diff_frame(100, 32);
+    let shogi_tui_before = ALLOC_COUNT.load(Ordering::SeqCst);
+    for key in [
+        KeyEvent::Up,
+        KeyEvent::Left,
+        KeyEvent::DropPiece,
+        KeyEvent::Down,
+        KeyEvent::SelectConfirm,
+        KeyEvent::Right,
+        KeyEvent::Down,
+        KeyEvent::Escape,
+        KeyEvent::ToggleHelp,
+        KeyEvent::Escape,
+    ] {
+        assert!(shogi_app.handle_key(key));
+        let _ = shogi_app.render_diff_frame(100, 32);
+    }
+    let shogi_tui_after = ALLOC_COUNT.load(Ordering::SeqCst);
+    assert_eq!(
+        shogi_tui_after - shogi_tui_before,
+        0,
+        "expected zero steady-state allocations in Shogi TUI board, hand drop picker, and targeting"
+    );
+
+    let mut go_app = TuiApp::new_with_start(
+        MultiGameFactory::new(SearchLimits::default(), 1),
+        base_cfg,
+        StartConfig {
+            screen: StartScreen::Match,
+            game_index: GameKind::Go.index(),
+            board_size: 13,
+        },
+        100,
+        32,
+    );
+    let _ = go_app.render_diff_frame(100, 32);
+    let go_tui_before = ALLOC_COUNT.load(Ordering::SeqCst);
+    for key in [
+        KeyEvent::Left,
+        KeyEvent::Up,
+        KeyEvent::SelectConfirm,
+        KeyEvent::Right,
+        KeyEvent::PassTurn,
+        KeyEvent::FocusRight,
+        KeyEvent::FocusUp,
+        KeyEvent::FocusLeft,
+    ] {
+        assert!(go_app.handle_key(key));
+        let _ = go_app.render_diff_frame(100, 32);
+    }
+    let go_tui_after = ALLOC_COUNT.load(Ordering::SeqCst);
+    assert_eq!(
+        go_tui_after - go_tui_before,
+        0,
+        "expected zero steady-state allocations in Go 13x13 TUI placement, pass, and telemetry"
     );
 }

@@ -1,182 +1,12 @@
 #!/usr/bin/env python3
-"""Real-PTY end-to-end verification of Vim controls, modes, promotions, resize, and teardown."""
+"""Real-PTY end-to-end verification of Vim controls, multi-game menu, instructions, and teardown."""
 
-import codecs
-import fcntl
 import os
-import pty
 import re
-import select
-import signal
-import struct
 import subprocess
-import sys
-import termios
 import time
 
-BIN = "./target/release/termchess"
-CSI_RE = re.compile(r"\x1b\[([0-9;?]*)([A-Za-z])")
-
-
-class VtScreen:
-    """Minimal ANSI screen buffer tracking cursor placement and cell text for PTY assertions."""
-
-    def __init__(self, cols: int, rows: int) -> None:
-        self.cols = cols
-        self.rows = rows
-        self.cx = 0
-        self.cy = 0
-        self.grid = [[" "] * cols for _ in range(rows)]
-        self.pending = ""
-
-    def resize(self, cols: int, rows: int) -> None:
-        """Reset screen dimensions to match a SIGWINCH resize."""
-        self.cols = cols
-        self.rows = rows
-        self.cx = 0
-        self.cy = 0
-        self.grid = [[" "] * cols for _ in range(rows)]
-
-    def feed(self, chunk: str) -> None:
-        """Apply ANSI escape sequences and text onto the virtual screen grid."""
-        data = self.pending + chunk
-        self.pending = ""
-        i = 0
-        n = len(data)
-        while i < n:
-            if data[i] == "\x1b":
-                if i + 1 >= n:
-                    self.pending = data[i:]
-                    break
-                if data[i + 1] == "[":
-                    match = CSI_RE.match(data, i)
-                    if not match:
-                        if n - i < 24:
-                            self.pending = data[i:]
-                            break
-                        i += 1
-                        continue
-                    params, cmd = match.group(1), match.group(2)
-                    self._apply_csi(params, cmd)
-                    i = match.end()
-                    continue
-                i += 2
-                continue
-            ch = data[i]
-            i += 1
-            if ch == "\r":
-                self.cx = 0
-            elif ch == "\n":
-                self.cy = min(self.rows - 1, self.cy + 1)
-                self.cx = 0
-            elif ord(ch) >= 32:
-                if 0 <= self.cy < self.rows and 0 <= self.cx < self.cols:
-                    self.grid[self.cy][self.cx] = ch
-                    self.cx += 1
-
-    def _apply_csi(self, params: str, cmd: str) -> None:
-        if cmd in ("H", "f"):
-            parts = params.split(";") if params else []
-            r = int(parts[0]) - 1 if len(parts) >= 1 and parts[0].isdigit() else 0
-            c = int(parts[1]) - 1 if len(parts) >= 2 and parts[1].isdigit() else 0
-            self.cy = max(0, min(self.rows - 1, r))
-            self.cx = max(0, min(self.cols - 1, c))
-        elif cmd == "J" and params in ("2", ""):
-            self.grid = [[" "] * self.cols for _ in range(self.rows)]
-
-    def text(self) -> str:
-        """Return the full visible screen contents as newline-joined rows."""
-        return "\n".join("".join(row) for row in self.grid)
-
-
-class PtySession:
-    """Manages a live child process attached to a real Linux PTY with window size control."""
-
-    def __init__(self, args: list[str], cols: int = 100, rows: int = 32) -> None:
-        self.master, self.slave = pty.openpty()
-        self.orig_attrs = termios.tcgetattr(self.slave)
-        self.set_size(cols, rows)
-        self.screen = VtScreen(cols, rows)
-        self.raw_log = bytearray()
-        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-        self.proc = subprocess.Popen(
-            [BIN, *args],
-            stdin=self.slave,
-            stdout=self.slave,
-            stderr=self.slave,
-            close_fds=True,
-        )
-
-    def set_size(self, cols: int, rows: int) -> None:
-        """Set PTY window dimensions via TIOCSWINSZ."""
-        winsz = struct.pack("HHHH", rows, cols, 0, 0)
-        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, winsz)
-
-    def resize(self, cols: int, rows: int) -> None:
-        """Update PTY dimensions and notify the child with SIGWINCH."""
-        self.set_size(cols, rows)
-        self.screen.resize(cols, rows)
-        os.kill(self.proc.pid, signal.SIGWINCH)
-
-    def send(self, payload: bytes) -> None:
-        """Write raw keystrokes to the PTY master."""
-        os.write(self.master, payload)
-
-    def pump(self, seconds: float) -> None:
-        """Drain PTY output into the virtual screen for up to `seconds`."""
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
-            timeout = max(0.01, min(0.05, end - time.monotonic()))
-            rlist, _, _ = select.select([self.master], [], [], timeout)
-            if not rlist:
-                if self.proc.poll() is not None:
-                    break
-                continue
-            try:
-                data = os.read(self.master, 8192)
-            except OSError:
-                break
-            if not data:
-                break
-            self.raw_log.extend(data)
-            self.screen.feed(self.decoder.decode(data, final=False))
-
-    def wait_for(self, needle: str, timeout: float = 3.0) -> str:
-        """Wait until `needle` appears on the rendered virtual terminal screen."""
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            txt = self.screen.text()
-            if needle in txt:
-                return txt
-            self.pump(0.05)
-        raise AssertionError(f"Timed out waiting for {needle!r}; screen was:\n{self.screen.text()}")
-
-    def close_and_verify(self, quit_key: bytes = b"q", max_exit_s: float = 1.5) -> None:
-        """Quit cleanly, assert exit code 0, alt-screen teardown, and termios restoration."""
-        t0 = time.monotonic()
-        self.send(quit_key)
-        while self.proc.poll() is None and (time.monotonic() - t0) < max_exit_s:
-            self.pump(0.05)
-        self.pump(0.05)
-        rc = self.proc.poll()
-        if rc is None:
-            self.proc.kill()
-            self.proc.wait()
-            raise AssertionError("Process failed to exit cleanly after quit command")
-        if rc != 0:
-            raise AssertionError(f"Expected exit code 0, got {rc}")
-
-        raw_bytes = bytes(self.raw_log)
-        if b"\x1b[?25h" not in raw_bytes or b"\x1b[?1049l" not in raw_bytes:
-            raise AssertionError("Missing cursor-show or alternate-screen restore escape sequence")
-
-        final_attrs = termios.tcgetattr(self.slave)
-        lflag = final_attrs[3]
-        if not (lflag & termios.ECHO) or not (lflag & termios.ICANON):
-            raise AssertionError("PTY termios ECHO/ICANON flags were not restored on exit")
-
-        os.close(self.master)
-        os.close(self.slave)
+from pty_harness import BIN, PtySession
 
 
 def test_hvh_vim_controls_and_teardown() -> None:
@@ -350,29 +180,100 @@ def test_fail_closed_cli() -> None:
         )
         if snap.returncode != 0 or "termchess" not in snap.stdout:
             raise AssertionError(f"Expected {flag} --once success, got {snap}")
-        if flag == "--nerd" and "\uF0857" not in snap.stdout and "\uED62" not in snap.stdout:
+        if flag == "--nerd" and "\U000F0857" not in snap.stdout and "\uED62" not in snap.stdout:
             raise AssertionError("Expected Nerd Font king glyph in --nerd output")
         if flag == "--unicode" and "♔" not in snap.stdout:
             raise AssertionError("Expected Unicode king glyph in --unicode output")
         if flag == "--ascii" and "K" not in snap.stdout:
             raise AssertionError("Expected ASCII king glyph in --ascii output")
 
-    for flag, val in (
-        ("--width", "65535"),
-        ("--width", "0"),
-        ("--height", "999"),
-        ("--mode", "avh"),
-        ("--mode", "ava"),
-        ("--ava-delay-ms", "10"),
+    for bad_args in (
+        ["--width", "65535", "--once"],
+        ["--width", "0", "--once"],
+        ["--height", "999", "--once"],
+        ["--mode", "avh", "--once"],
+        ["--mode", "ava", "--once"],
+        ["--ava-delay-ms", "10", "--once"],
+        ["--game", "checkers", "--once"],
+        ["--game", "go", "--board-size", "11", "--once"],
+        ["--game", "chess", "--board-size", "9", "--once"],
+        ["--game", "shogi", "--board-size", "9", "--once"],
+        ["--board-size", "13", "--once"],
+        ["--game", "go", "--fen", "invalid", "--once"],
+        ["--menu", "--instructions", "--once"],
     ):
         bad_arg = subprocess.run(
-            [BIN, flag, val, "--once"],
+            [BIN, *bad_args],
             capture_output=True,
             text=True,
             check=False,
         )
         if bad_arg.returncode != 2:
-            raise AssertionError(f"Expected fail-closed {flag} {val}, got {bad_arg}")
+            raise AssertionError(f"Expected fail-closed {bad_args}, got {bad_arg}")
+
+    for ok_args, expected in (
+        (["--menu", "--once", "--width", "100", "--height", "32"], "TERMCHESS"),
+        (["--instructions", "--game", "chess", "--once", "--width", "100", "--height", "32"], "Checkmate"),
+        (["--instructions", "--game", "shogi", "--once", "--width", "100", "--height", "32"], "Sennichite"),
+        (["--instructions", "--game", "go", "--once", "--width", "100", "--height", "32"], "6.5 komi"),
+        (["--game", "shogi", "--mode", "hvh", "--once", "--width", "100", "--height", "32"], "IN HAND"),
+        (["--game", "go", "--board-size", "13", "--mode", "hvh", "--once", "--width", "100", "--height", "32"], "PRISONERS"),
+    ):
+        ok_res = subprocess.run(
+            [BIN, *ok_args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if ok_res.returncode != 0 or expected not in ok_res.stdout:
+            raise AssertionError(f"Expected {expected!r} in {ok_args}, got {ok_res}")
+
+
+def test_main_menu_and_instructions_over_pty() -> None:
+    """Verify bare launch Main Menu, Go board-size row, tabbed Instructions, and game launch."""
+    sess = PtySession([], 100, 32)
+    sess.wait_for("TERMCHESS")
+    sess.send(b"ll")
+    sess.wait_for("13x13")
+    sess.send(b"i")
+    sess.wait_for("INSTRUCTIONS: Go")
+    sess.send(b"2")
+    sess.wait_for("INSTRUCTIONS: Shogi")
+    sess.send(b"jjj")
+    sess.send(b"u")
+    sess.wait_for("TERMCHESS")
+    sess.send(b"hjj ")
+    sess.wait_for("termchess | Shogi |")
+    sess.send(b"g")
+    sess.wait_for("Resume Match (Shogi")
+    sess.close_and_verify()
+
+
+def test_shogi_interactive_drop_over_pty() -> None:
+    """Verify Shogi hand drop picker, legal target stepping, and drop confirmation over PTY."""
+    sfen = "4k4/9/9/9/9/9/1PPPPPPPP/9/4K4 b PG 1"
+    sess = PtySession(["--game", "shogi", "--mode", "hvh", "--fen", sfen], 100, 32)
+    sess.wait_for("IN HAND")
+    sess.send(b"d")
+    sess.wait_for("DROP FROM HAND")
+    sess.send(b"2")
+    sess.wait_for("Drop Pawn")
+    sess.send(b" ")
+    sess.wait_for("Gote to move")
+    sess.close_and_verify()
+
+
+def test_go_placement_and_double_pass_over_pty() -> None:
+    """Verify Go stone placement, live telemetry, and double-pass Tromp-Taylor scoring over PTY."""
+    sess = PtySession(["--game", "go", "--board-size", "9", "--mode", "hvh"], 100, 32)
+    sess.wait_for("PRISONERS")
+    sess.send(b" ")
+    sess.wait_for("White to move")
+    sess.send(b"x")
+    sess.wait_for("passed")
+    sess.send(b"x")
+    sess.wait_for("Final: B+")
+    sess.close_and_verify()
 
 
 def test_pty_hangup_eof_exits_cleanly() -> None:
@@ -404,6 +305,9 @@ def main() -> int:
         test_evh_human_move_and_engine_reply,
         test_eve_autonomous_pause_step_and_cancel,
         test_live_resize_and_small_viewport,
+        test_main_menu_and_instructions_over_pty,
+        test_shogi_interactive_drop_over_pty,
+        test_go_placement_and_double_pass_over_pty,
         test_pty_hangup_eof_exits_cleanly,
         test_fail_closed_cli,
     ]
