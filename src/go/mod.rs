@@ -6,6 +6,7 @@ mod candidates;
 pub mod eval;
 pub mod game;
 mod groups;
+pub mod instructions;
 pub mod notation;
 pub mod piece;
 pub mod regions;
@@ -19,6 +20,7 @@ pub use agent::GoAgent;
 pub use board::GoBoard;
 pub use eval::{evaluate_position, evaluate_terminal, MoveTactics};
 pub use game::{GoGame, MAX_GO_HISTORY_PLIES};
+pub use instructions::{GO_DESCRIPTOR, GO_INSTRUCTIONS};
 pub use notation::{
     export_sgf, format_go_action, format_go_coord, format_komi_halves, parse_go_action,
     parse_go_coord,

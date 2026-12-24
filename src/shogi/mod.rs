@@ -6,6 +6,7 @@ pub mod board;
 pub mod eval;
 pub mod game;
 mod hand;
+pub mod instructions;
 pub mod movegen;
 mod ordering;
 pub mod piece;
@@ -20,6 +21,7 @@ pub use attacks::{forward_delta, in_check, in_promotion_zone, is_dead_rank, is_s
 pub use board::{ShogiBoard, UndoEntry, SHOGI_GEOMETRY};
 pub use eval::{board_piece_cp, evaluate, hand_piece_cp};
 pub use game::{ShogiGame, MAX_SHOGI_HISTORY_PLIES};
+pub use instructions::{SHOGI_DESCRIPTOR, SHOGI_INSTRUCTIONS};
 pub use movegen::{
     generate_legal_actions, generate_legal_actions_ref, generate_legal_tactical_moves,
     has_any_legal_action, is_uchifuzume,

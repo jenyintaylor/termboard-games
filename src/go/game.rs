@@ -1,10 +1,12 @@
 //! Concrete Go match object (`GoGame`) implementing `core::Game` with Tromp-Taylor rules.
 
 use std::any::Any;
+use std::fmt::Write as _;
 
 use crate::core::{
-    Action, ActionList, Board, Coord, DrawReason, EndReason, Game, GameError, GameStatus,
-    MoveRecord, Piece, PromotionChoice, Side, MAX_GAME_ACTIONS,
+    Action, ActionList, Board, Coord, DrawReason, EndReason, Game, GameError, GameInstructions,
+    GameStatus, GameTelemetry, InlineText, MoveRecord, Piece, PromotionChoice, Side,
+    MAX_GAME_ACTIONS,
 };
 
 use super::board::GoBoard;
@@ -347,5 +349,78 @@ impl Game for GoGame {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+
+    #[inline]
+    fn instructions(&self) -> Option<&'static GameInstructions> {
+        Some(&super::instructions::GO_INSTRUCTIONS)
+    }
+
+    fn telemetry(&self) -> Option<GameTelemetry> {
+        let score = self.final_score.unwrap_or_else(|| self.current_score());
+        let komi = super::notation::format_komi_halves(score.komi_halves);
+        let res = score.format_sgf_result();
+        let mut summary_line = InlineText::<64>::new();
+        let _ = write!(
+            summary_line,
+            "B:{}  W:{}+{}  ({})",
+            score.black_area(),
+            score.white_area(),
+            komi.as_str(),
+            res.as_str()
+        );
+        let mut detail_line = InlineText::<64>::new();
+        let _ = write!(
+            detail_line,
+            "Terr B:{} W:{}  Dame:{}  Komi:{}",
+            score.black_territory,
+            score.white_territory,
+            score.dame,
+            komi.as_str()
+        );
+        let mut extra_line = InlineText::<64>::new();
+        if self.final_score.is_some() {
+            let _ = write!(extra_line, "Final: {} (Tromp-Taylor)", res.as_str());
+        } else if self.board.consecutive_passes() == 1 {
+            extra_line.push_str("Passes: 1/2 (x again scores)");
+        } else {
+            let _ = write!(
+                extra_line,
+                "Cap B:{} W:{}  Stones:{}/{}",
+                self.board.prisoners(Side::First),
+                self.board.prisoners(Side::Second),
+                score.black_stones,
+                score.white_stones
+            );
+        }
+        let m = score.margin_halves();
+        let lead_sign = if m > 0 {
+            1
+        } else if m < 0 {
+            -1
+        } else {
+            0
+        };
+        Some(GameTelemetry {
+            summary_line,
+            detail_line,
+            extra_line,
+            lead_sign,
+        })
+    }
+
+    #[inline]
+    fn supports_pass(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn uses_reserve_panel(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn reserve_section_title(&self) -> &'static str {
+        "PRISONERS"
     }
 }

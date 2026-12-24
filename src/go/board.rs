@@ -410,4 +410,26 @@ impl Board for GoBoard {
         h ^= ZOBRIST.pass_count[(self.consecutive_passes as usize).min(2)];
         h
     }
+
+    #[inline]
+    fn col_label(&self, col: u8) -> crate::core::InlineText<4> {
+        const GO_COLS: [u8; 19] = *b"ABCDEFGHJKLMNOPQRST";
+        let mut out = crate::core::InlineText::<4>::new();
+        let idx = (col as usize).min(GO_COLS.len() - 1);
+        out.push_char(GO_COLS[idx] as char);
+        out
+    }
+
+    #[inline]
+    fn format_coord(&self, coord: Coord) -> crate::core::InlineText<8> {
+        super::notation::format_go_coord(coord, self.size)
+    }
+
+    #[inline]
+    fn is_star_point(&self, coord: Coord) -> bool {
+        self.size
+            .star_points()
+            .iter()
+            .any(|&(r, c)| r == coord.row && c == coord.col)
+    }
 }

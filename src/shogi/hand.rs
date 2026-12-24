@@ -126,3 +126,49 @@ impl HandPieceKind {
         }
     }
 }
+
+impl crate::core::Board for super::board::ShogiBoard {
+    #[inline]
+    fn geometry(&self) -> crate::core::BoardGeometry {
+        super::board::SHOGI_GEOMETRY
+    }
+
+    #[inline]
+    fn piece_at_view(&self, coord: crate::core::Coord) -> Option<crate::core::PieceView> {
+        use crate::core::Piece;
+        self.get(coord).map(|p| p.to_view())
+    }
+
+    #[inline]
+    fn reserve_slots(&self, side: crate::core::Side) -> &[crate::core::ReserveSlot] {
+        self.reserve_slice(side)
+    }
+
+    #[inline]
+    fn zobrist_hash(&self) -> u64 {
+        self.raw_hash()
+    }
+
+    #[inline]
+    fn col_label(&self, col: u8) -> crate::core::InlineText<4> {
+        let mut out = crate::core::InlineText::<4>::new();
+        out.push_char((b'9'.saturating_sub(col.min(8))) as char);
+        out
+    }
+
+    #[inline]
+    fn row_label(&self, row: u8) -> crate::core::InlineText<4> {
+        let mut out = crate::core::InlineText::<4>::new();
+        out.push_char((b'a' + row.min(8)) as char);
+        out
+    }
+
+    #[inline]
+    fn format_coord(&self, coord: crate::core::Coord) -> crate::core::InlineText<8> {
+        let mut out = crate::core::InlineText::<8>::new();
+        let bytes = super::sfen::coord_to_shogi(coord);
+        out.push_char(bytes[0] as char);
+        out.push_char(bytes[1] as char);
+        out
+    }
+}

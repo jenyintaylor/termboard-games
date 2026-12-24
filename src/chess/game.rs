@@ -331,4 +331,9 @@ impl Game for ChessGame {
     fn as_any(&self) -> &dyn Any {
         self
     }
+
+    #[inline]
+    fn instructions(&self) -> Option<&'static crate::core::GameInstructions> {
+        Some(&super::instructions::CHESS_INSTRUCTIONS)
+    }
 }

@@ -4,6 +4,7 @@ pub mod attacks;
 pub mod board;
 pub mod fen;
 pub mod game;
+pub mod instructions;
 pub mod movegen;
 pub mod piece;
 pub mod sprites;
@@ -17,6 +18,7 @@ pub use fen::{
     START_FEN,
 };
 pub use game::{ChessGame, MAX_HISTORY_PLIES};
+pub use instructions::{CHESS_DESCRIPTOR, CHESS_INSTRUCTIONS};
 pub use movegen::{generate_legal_captures, generate_legal_moves, generate_legal_moves_ref, perft};
 pub use piece::{ChessPiece, ChessPieceKind, PROMOTION_CHOICES};
 pub use zobrist::ZOBRIST;

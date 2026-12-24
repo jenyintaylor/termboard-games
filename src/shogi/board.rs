@@ -1,8 +1,7 @@
 //! 9x9 `ShogiBoard` implementing `core::Board` with incremental Zobrist hashing and hand reserves.
 
 use crate::core::{
-    Action, Board, BoardGeometry, Coord, GridBoard, Piece, PieceView, ReserveSlot, Side,
-    TopologyKind,
+    Action, BoardGeometry, Coord, GridBoard, Piece, ReserveSlot, Side, TopologyKind,
 };
 
 use super::piece::{HandPieceKind, ShogiPiece, ShogiPieceKind, HAND_KIND_COUNT};
@@ -445,27 +444,15 @@ impl ShogiBoard {
         }
         self.reserve_len[s] = len as u8;
     }
-}
-
-impl Board for ShogiBoard {
-    #[inline]
-    fn geometry(&self) -> BoardGeometry {
-        SHOGI_GEOMETRY
-    }
 
     #[inline]
-    fn piece_at_view(&self, coord: Coord) -> Option<PieceView> {
-        self.grid.get(coord).map(|p| p.to_view())
-    }
-
-    #[inline]
-    fn reserve_slots(&self, side: Side) -> &[ReserveSlot] {
+    pub(super) fn reserve_slice(&self, side: Side) -> &[ReserveSlot] {
         let s = side.index();
         &self.reserve_cache[s][..self.reserve_len[s] as usize]
     }
 
     #[inline]
-    fn zobrist_hash(&self) -> u64 {
+    pub(super) const fn raw_hash(&self) -> u64 {
         self.hash
     }
 }

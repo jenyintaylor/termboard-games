@@ -343,4 +343,40 @@ impl Game for ShogiGame {
     fn as_any(&self) -> &dyn Any {
         self
     }
+
+    #[inline]
+    fn instructions(&self) -> Option<&'static crate::core::GameInstructions> {
+        Some(&super::instructions::SHOGI_INSTRUCTIONS)
+    }
+
+    #[inline]
+    fn supports_drops(&self) -> bool {
+        true
+    }
+
+    fn legal_drops_for(&self, piece_kind: u8, out: &mut ActionList<MAX_GAME_ACTIONS>) {
+        out.clear();
+        if self.status.is_terminal() {
+            return;
+        }
+        let mut all = ActionList::<MAX_GAME_ACTIONS>::new();
+        generate_legal_actions_ref(&self.board, &mut all);
+        for action in all.iter() {
+            if let Action::Drop { piece_kind: pk, .. } = action {
+                if pk == piece_kind {
+                    out.push(action);
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn uses_reserve_panel(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn reserve_section_title(&self) -> &'static str {
+        "IN HAND"
+    }
 }
