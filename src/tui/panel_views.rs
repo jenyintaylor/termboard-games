@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use crate::core::{InlineText, MoveRecord, Side};
+use crate::core::{InlineText, MoveRecord, Side, TopologyKind};
 
 use super::panel::PanelSummary;
 use super::panel_format::{
@@ -23,6 +23,36 @@ pub(crate) fn draw_stats_compact(
     summary: &PanelSummary,
     view: &RenderView<'_>,
 ) {
+    if let Some(tel) = view.game.telemetry() {
+        let bal_style = if tel.lead_sign > 0 {
+            Style::plain().with_fg(GOOD_FG).bold()
+        } else if tel.lead_sign < 0 {
+            Style::plain().with_fg(WARN_FG).bold()
+        } else {
+            Style::plain().bold()
+        };
+        buf.write_str(x, y, w, tel.summary_line.as_str(), bal_style);
+        if h >= 2 {
+            buf.write_str(
+                x,
+                y + 1,
+                w,
+                tel.detail_line.as_str(),
+                Style::plain().with_fg(ACCENT_FG),
+            );
+        }
+        if h >= 3 {
+            buf.write_str(x, y + 2, w, tel.extra_line.as_str(), Style::plain());
+        }
+        if h >= 4 {
+            let mut tail = InlineText::<64>::new();
+            let _ = write!(tail, "Ply: {}  ", view.game.ply_count());
+            tail.push_str(format_engine_stats(view.last_stats, w < 28).as_str());
+            buf.write_str(x, y + 3, w, tail.as_str(), Style::plain().dim());
+        }
+        return;
+    }
+
     let first = view.game.side_label(Side::First);
     let second = view.game.side_label(Side::Second);
     let delta = summary.material[0] as i32 - summary.material[1] as i32;
@@ -136,6 +166,51 @@ pub(crate) fn draw_captured_compact(
     summary: &PanelSummary,
     view: &RenderView<'_>,
 ) {
+    if view.game.uses_reserve_panel() {
+        let active = view.game.side_to_move();
+        for (idx, side) in [Side::First, Side::Second].iter().enumerate() {
+            if idx >= h {
+                break;
+            }
+            let label = view.game.side_label(*side);
+            let slots = view.game.board().reserve_slots(*side);
+            let mut line = InlineText::<64>::new();
+            if w >= 28 {
+                let _ = write!(line, "{}:", label);
+            } else {
+                let _ = write!(line, "{}:", side_short(label));
+            }
+            let mut any = false;
+            for slot in slots {
+                if slot.count == 0 {
+                    continue;
+                }
+                any = true;
+                let sym = kind_sym(
+                    slot.piece.nerd,
+                    slot.piece.unicode,
+                    slot.piece.ascii,
+                    view.glyphs,
+                );
+                let _ = write!(line, " {}x{}", sym.as_str(), slot.count);
+            }
+            if !any {
+                line.push_str(" none");
+            } else if view.game.supports_drops() && *side == active && w >= 28 {
+                line.push_str(" [d]");
+            }
+            let st = if any && *side == active && view.game.supports_drops() {
+                Style::plain().with_fg(GOOD_FG).bold()
+            } else if any {
+                Style::plain()
+            } else {
+                Style::plain().dim()
+            };
+            buf.write_str(x, y + idx as u16, w, line.as_str(), st);
+        }
+        return;
+    }
+
     for (idx, side) in [Side::First, Side::Second].iter().enumerate() {
         if idx >= h {
             break;
@@ -193,7 +268,11 @@ pub(crate) fn draw_event_compact(
         buf.write_str(x, y, w, line1.as_str(), Style::plain().with_fg(GOOD_FG));
         if h >= 2 {
             let line2 = if view.game.status() == crate::core::GameStatus::InProgress {
-                InlineText::from_str_trunc("Select a piece with Space")
+                if view.game.board().geometry().topology == TopologyKind::Intersections {
+                    InlineText::from_str_trunc("Space: place stone  x: pass")
+                } else {
+                    InlineText::from_str_trunc("Select a piece with Space")
+                }
             } else {
                 status_detail(view.game)
             };

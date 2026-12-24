@@ -25,6 +25,7 @@ pub(crate) fn draw_stats_expanded(
 ) {
     let first = view.game.side_label(Side::First);
     let second = view.game.side_label(Side::Second);
+    let tel = view.game.telemetry();
     let delta = summary.material[0] as i32 - summary.material[1] as i32;
     let total = 8 + summary.kind_len;
     let mut line = InlineText::<80>::new();
@@ -37,15 +38,22 @@ pub(crate) fn draw_stats_expanded(
         line.clear();
         let st = match idx {
             0 => {
-                let _ = write!(
-                    line,
-                    "Material {}:{} {}:{}",
-                    first, summary.material[0], second, summary.material[1]
-                );
+                if let Some(t) = tel {
+                    line.push_str(t.summary_line.as_str());
+                } else {
+                    let _ = write!(
+                        line,
+                        "Material {}:{} {}:{}",
+                        first, summary.material[0], second, summary.material[1]
+                    );
+                }
                 Style::plain().bold()
             }
             1 => {
-                if delta > 0 {
+                if let Some(t) = tel {
+                    line.push_str(t.detail_line.as_str());
+                    Style::plain().with_fg(ACCENT_FG)
+                } else if delta > 0 {
                     let _ = write!(line, "Balance  +{} {}", delta, first);
                     Style::plain().with_fg(GOOD_FG).bold()
                 } else if delta < 0 {
@@ -57,11 +65,15 @@ pub(crate) fn draw_stats_expanded(
                 }
             }
             2 => {
-                let _ = write!(
-                    line,
-                    "Pieces   {}:{} {}:{}",
-                    first, summary.total_pieces[0], second, summary.total_pieces[1]
-                );
+                if let Some(t) = tel {
+                    line.push_str(t.extra_line.as_str());
+                } else {
+                    let _ = write!(
+                        line,
+                        "Pieces   {}:{} {}:{}",
+                        first, summary.total_pieces[0], second, summary.total_pieces[1]
+                    );
+                }
                 Style::plain()
             }
             3 => {
@@ -134,19 +146,37 @@ pub(crate) fn draw_captured_expanded(
         line.clear();
         let st = match idx {
             0 => {
-                let _ = write!(
-                    line,
-                    "{}: {} pcs (+{} pts)",
-                    first, summary.captured_count[0], summary.captured_points[0]
-                );
+                if view.game.uses_reserve_panel() {
+                    format_reserve_line(
+                        &mut line,
+                        first,
+                        view.game.board().reserve_slots(Side::First),
+                        view.glyphs,
+                    );
+                } else {
+                    let _ = write!(
+                        line,
+                        "{}: {} pcs (+{} pts)",
+                        first, summary.captured_count[0], summary.captured_points[0]
+                    );
+                }
                 Style::plain().bold()
             }
             1 => {
-                let _ = write!(
-                    line,
-                    "{}: {} pcs (+{} pts)",
-                    second, summary.captured_count[1], summary.captured_points[1]
-                );
+                if view.game.uses_reserve_panel() {
+                    format_reserve_line(
+                        &mut line,
+                        second,
+                        view.game.board().reserve_slots(Side::Second),
+                        view.glyphs,
+                    );
+                } else {
+                    let _ = write!(
+                        line,
+                        "{}: {} pcs (+{} pts)",
+                        second, summary.captured_count[1], summary.captured_points[1]
+                    );
+                }
                 Style::plain().bold()
             }
             2 => Style::plain(),
@@ -282,6 +312,32 @@ pub(crate) fn draw_history_expanded(
             Style::plain()
         };
         buf.write_str(x, y + row as u16, w, line.as_str(), st);
+    }
+}
+
+fn format_reserve_line(
+    out: &mut InlineText<80>,
+    label: &str,
+    slots: &[crate::core::ReserveSlot],
+    glyphs: super::render::GlyphMode,
+) {
+    let _ = write!(out, "{}:", label);
+    let mut any = false;
+    for slot in slots {
+        if slot.count == 0 {
+            continue;
+        }
+        any = true;
+        let sym = kind_sym(
+            slot.piece.nerd,
+            slot.piece.unicode,
+            slot.piece.ascii,
+            glyphs,
+        );
+        let _ = write!(out, " {}x{}", sym.as_str(), slot.count);
+    }
+    if !any {
+        out.push_str(" none");
     }
 }
 

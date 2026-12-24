@@ -29,6 +29,14 @@ pub enum KeyEvent {
     Enter,
     /// Open the 3-mode selector (`m`).
     ModeMenu,
+    /// Open or return to the flagship Main Menu (`g`).
+    MainMenu,
+    /// Open or toggle the per-game Instructions viewer (`i`).
+    Instructions,
+    /// Open the reserve hand drop picker (`d`, when supported by game).
+    DropPiece,
+    /// Pass the current turn (`x`, when supported by game).
+    PassTurn,
     /// Pause or resume autonomous engine play (`p`).
     TogglePause,
     /// Single-step one engine move while paused (`n`).
@@ -107,6 +115,10 @@ pub fn decode_bytes(bytes: &[u8], out: &mut [KeyEvent]) -> usize {
             b'L' => Some(KeyEvent::FocusRight),
             b'u' | b'U' => Some(KeyEvent::Unselect),
             b'm' | b'M' => Some(KeyEvent::ModeMenu),
+            b'g' | b'G' => Some(KeyEvent::MainMenu),
+            b'i' | b'I' => Some(KeyEvent::Instructions),
+            b'd' | b'D' => Some(KeyEvent::DropPiece),
+            b'x' | b'X' => Some(KeyEvent::PassTurn),
             b'p' | b'P' => Some(KeyEvent::TogglePause),
             b'n' | b'N' => Some(KeyEvent::StepAgent),
             b'[' => Some(KeyEvent::Slower),

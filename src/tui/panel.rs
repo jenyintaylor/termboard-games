@@ -245,6 +245,16 @@ impl PanelSummary {
                 }
             }
         }
+        if game.supports_drops() {
+            for side in [Side::First, Side::Second] {
+                let si = side.index();
+                for slot in board.reserve_slots(side) {
+                    let add = slot.piece.value.saturating_mul(slot.count as u16);
+                    s.material[si] = s.material[si].saturating_add(add);
+                    s.total_pieces[si] = s.total_pieces[si].saturating_add(slot.count as u16);
+                }
+            }
+        }
         for rec in game.history() {
             if let Some(cap) = rec.captured {
                 let si = rec.side.index();
@@ -392,7 +402,12 @@ fn render_section(
     } else {
         0
     };
-    let title = section_title(sec, expanded, offset, total, inner_h);
+    let base_title = if sec == PanelSection::Captured {
+        view.game.reserve_section_title()
+    } else {
+        sec.title()
+    };
+    let title = section_title(base_title, sec, expanded, offset, total, inner_h);
     let focused = view.panel.focus == FocusTarget::Panel && view.panel.section == sec;
     let border_style = if focused {
         Style::plain().with_fg(CURSOR_FG).bold()

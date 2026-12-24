@@ -1,11 +1,15 @@
-//! Minimal pure-ASCII bottom status lines and centered modal overlay widgets.
+//! Minimal dark-slate bottom status lines and shared palette constants.
 
 use std::fmt::Write as _;
 
-use crate::core::{GameMode, InlineText, PromotionChoice, Side};
+use crate::core::{GameMode, InlineText, Side};
 
-use super::render::{format_coord, GlyphMode, Layout, RenderView};
+use super::render::{GlyphMode, Layout, RenderView};
 use super::surface::{Color, ScreenBuffer, Style};
+
+pub use super::modals::{
+    render_drop_modal, render_help_modal, render_mode_modal, render_promotion_modal,
+};
 
 /// Theme-native highlight color for cursor and selection accents (ANSI yellow).
 pub const CURSOR_FG: Color = Color::Ansi(3);
@@ -48,11 +52,22 @@ pub fn render_bottom_strip(
         w.saturating_sub(align_x.saturating_add(1))
     };
 
-    if moves_y > layout.file_y {
+    let content_bottom = if layout.has_panel() {
+        layout.file_y.max(
+            layout
+                .panel_y
+                .saturating_add(layout.panel_h)
+                .saturating_sub(1),
+        )
+    } else {
+        layout.file_y
+    };
+
+    if moves_y > content_bottom {
         render_recent_moves(buf, align_x, moves_y, span_w, view);
     }
 
-    if status_y > layout.file_y {
+    if status_y > content_bottom {
         render_status_line(buf, align_x, status_y, span_w, view);
     }
 
@@ -116,12 +131,25 @@ fn render_recent_moves(buf: &mut ScreenBuffer, x: u16, y: u16, max_w: u16, view:
 
 fn render_status_line(buf: &mut ScreenBuffer, x: u16, y: u16, max_w: u16, view: &RenderView<'_>) {
     let game = view.game;
-    let geom = game.board().geometry();
-    let cur_sq = format_coord(view.cursor, geom.rows);
+    let board = game.board();
+    let cur_sq = board.format_coord(view.cursor);
 
     let mut line = InlineText::<128>::new();
-    let style = if let Some(sel) = view.selected {
-        let sel_sq = format_coord(sel, geom.rows);
+    let style = if let Some(drop_pv) = view.drop_piece {
+        if !view.status_note.is_empty() {
+            line.push_str(view.status_note);
+        } else {
+            let _ = write!(
+                line,
+                "Drop {} -> {} ({} legal) — hjkl+Space, u/Esc cancel",
+                drop_pv.name,
+                cur_sq.as_str(),
+                view.legal_targets.len()
+            );
+        }
+        Style::plain().with_fg(GOOD_FG).bold()
+    } else if let Some(sel) = view.selected {
+        let sel_sq = board.format_coord(sel);
         if !view.status_note.is_empty() && !view.status_note.starts_with("hjkl:") {
             line.push_str(view.status_note);
         } else {
@@ -134,7 +162,7 @@ fn render_status_line(buf: &mut ScreenBuffer, x: u16, y: u16, max_w: u16, view: 
         }
         Style::plain().with_fg(GOOD_FG).bold()
     } else if !view.status_note.is_empty() && !view.status_note.starts_with("hjkl:") {
-        if let Some(pv) = game.board().piece_at_view(view.cursor) {
+        if let Some(pv) = board.piece_at_view(view.cursor) {
             let _ = write!(
                 line,
                 "Cursor: {} ({} {}) | {}",
@@ -153,7 +181,7 @@ fn render_status_line(buf: &mut ScreenBuffer, x: u16, y: u16, max_w: u16, view: 
         }
         Style::plain()
     } else {
-        if let Some(pv) = game.board().piece_at_view(view.cursor) {
+        if let Some(pv) = board.piece_at_view(view.cursor) {
             if max_w >= 26 {
                 let _ = write!(
                     line,
@@ -187,13 +215,17 @@ fn render_meta_line(buf: &mut ScreenBuffer, x: u16, y: u16, max_w: u16, view: &R
     let mut left = InlineText::<96>::new();
     let _ = write!(left, "Ply: {}", game.ply_count());
 
-    let delta = game.captured_material_delta();
-    if delta > 0 {
-        let _ = write!(left, "  +{} {}", delta, game.side_label(Side::First));
-    } else if delta < 0 {
-        let _ = write!(left, "  +{} {}", -delta, game.side_label(Side::Second));
+    if let Some(tel) = game.telemetry() {
+        let _ = write!(left, "  {}", tel.summary_line.as_str());
     } else {
-        left.push_str("  even");
+        let delta = game.captured_material_delta();
+        if delta > 0 {
+            let _ = write!(left, "  +{} {}", delta, game.side_label(Side::First));
+        } else if delta < 0 {
+            let _ = write!(left, "  +{} {}", -delta, game.side_label(Side::Second));
+        } else {
+            left.push_str("  even");
+        }
     }
 
     if let Some(stats) = view.last_stats {
@@ -219,159 +251,22 @@ fn render_meta_line(buf: &mut ScreenBuffer, x: u16, y: u16, max_w: u16, view: &R
     let dim = Style::plain().dim();
     buf.write_str(x, y, max_w, left.as_str(), dim);
 
-    let hint = "? help  m mode  q quit";
+    let full_hint = if game.supports_drops() {
+        "d drop  i rules  g menu  ? help  q quit"
+    } else if game.supports_pass() {
+        "x pass  i rules  g menu  ? help  q quit"
+    } else {
+        "i rules  g menu  ? help  q quit"
+    };
+    let short_hint = "? help  m mode  q quit";
+    let hint = if max_w > left.len() as u16 + full_hint.len() as u16 + 3 {
+        full_hint
+    } else {
+        short_hint
+    };
     let hint_len = hint.len() as u16;
     if max_w > left.len() as u16 + hint_len + 3 {
         let rx = x + max_w - hint_len;
         buf.write_str(rx, y, hint_len, hint, dim);
-    }
-}
-
-/// Renders the keyboard promotion choice overlay.
-pub fn render_promotion_modal(
-    buf: &mut ScreenBuffer,
-    w: u16,
-    h: u16,
-    choices: &[PromotionChoice],
-    glyphs: GlyphMode,
-) {
-    let mw = 40u16.min(w.saturating_sub(2));
-    let mh = (choices.len() as u16 + 5).min(h.saturating_sub(2));
-    let x = w.saturating_sub(mw) / 2;
-    let y = h.saturating_sub(mh) / 2;
-    let bg = Style::plain();
-    let border = bg.with_fg(WARN_FG);
-    buf.fill_rect(x, y, mw, mh, ' ', bg);
-    buf.draw_box(
-        x,
-        y,
-        mw,
-        mh,
-        "PROMOTE PIECE",
-        border,
-        border.bold(),
-        glyphs.is_ascii(),
-    );
-
-    let mut line = InlineText::<48>::new();
-    for (idx, choice) in choices.iter().enumerate() {
-        line.clear();
-        let sym = match glyphs {
-            GlyphMode::Nerd => InlineText::from_str_trunc(choice.nerd),
-            GlyphMode::Unicode => InlineText::from_str_trunc(choice.unicode),
-            GlyphMode::Ascii => {
-                let mut s = InlineText::<4>::new();
-                s.push_char(choice.ascii);
-                s
-            }
-        };
-        let _ = write!(
-            line,
-            "[{}/{}] {}  {}",
-            idx + 1,
-            choice.key,
-            sym.as_str(),
-            choice.label
-        );
-        buf.write_str(
-            x + 3,
-            y + 2 + idx as u16,
-            mw.saturating_sub(6),
-            line.as_str(),
-            bg.bold(),
-        );
-    }
-    buf.write_str(
-        x + 3,
-        y + mh - 2,
-        mw.saturating_sub(6),
-        "[u/Esc] Cancel",
-        bg.dim(),
-    );
-}
-
-/// Renders the three-mode selector overlay (`HvH`, `EvH`, `EvE`).
-pub fn render_mode_modal(
-    buf: &mut ScreenBuffer,
-    w: u16,
-    h: u16,
-    current: GameMode,
-    first_label: &str,
-    second_label: &str,
-    ascii: bool,
-) {
-    let mw = 44u16.min(w.saturating_sub(2));
-    let mh = 9u16.min(h.saturating_sub(2));
-    let x = w.saturating_sub(mw) / 2;
-    let y = h.saturating_sub(mh) / 2;
-    let bg = Style::plain();
-    let border = bg.with_fg(ACCENT_FG);
-    buf.fill_rect(x, y, mw, mh, ' ', bg);
-    buf.draw_box(x, y, mw, mh, "SELECT MODE", border, border.bold(), ascii);
-
-    let mut lbl2 = InlineText::<44>::new();
-    let _ = write!(lbl2, "[2] EvH - Human ({}) vs Engine", first_label);
-    let mut lbl3 = InlineText::<44>::new();
-    let _ = write!(lbl3, "[3] EvH - Engine vs Human ({})", second_label);
-
-    let entries = [
-        (GameMode::HvH, "[1] HvH - Human vs Human"),
-        (
-            GameMode::EvH {
-                human_side: Side::First,
-            },
-            lbl2.as_str(),
-        ),
-        (
-            GameMode::EvH {
-                human_side: Side::Second,
-            },
-            lbl3.as_str(),
-        ),
-        (GameMode::EvE, "[4] EvE - Engine vs Engine"),
-    ];
-    for (i, (mode, label)) in entries.iter().enumerate() {
-        let st = if *mode == current {
-            bg.with_fg(GOOD_FG).bold()
-        } else {
-            bg
-        };
-        buf.write_str(x + 3, y + 2 + i as u16, mw.saturating_sub(6), label, st);
-    }
-    buf.write_str(
-        x + 3,
-        y + mh - 2,
-        mw.saturating_sub(6),
-        "[u/Esc] Cancel",
-        bg.dim(),
-    );
-}
-
-/// Renders the full keyboard reference overlay on demand (`?`).
-pub fn render_help_modal(buf: &mut ScreenBuffer, w: u16, h: u16, ascii: bool) {
-    let mw = 60u16.min(w.saturating_sub(2));
-    let mh = 13u16.min(h.saturating_sub(2));
-    let x = w.saturating_sub(mw) / 2;
-    let y = h.saturating_sub(mh) / 2;
-    let bg = Style::plain();
-    let border = bg.with_fg(ACCENT_FG);
-    buf.fill_rect(x, y, mw, mh, ' ', bg);
-    buf.draw_box(x, y, mw, mh, "CONTROLS", border, border.bold(), ascii);
-
-    let lines = [
-        "hjkl / Arrows : Cursor / legal targets / scroll panel",
-        "H J K L       : Focus board <-> right panel sections",
-        "Space         : Select / confirm / expand section",
-        "u / Esc       : Unselect / collapse / back / close",
-        "m             : Switch mode (HvH/EvH/EvE)",
-        "p / n         : Pause or step EvE play",
-        "[ / ]         : Slower / faster EvE delay",
-        "f / r         : Flip board / Restart match",
-        "? / q / C-c   : Toggle help / Quit",
-    ];
-    for (i, text) in lines.iter().enumerate() {
-        if y + 2 + (i as u16) < y + mh - 1 {
-            buf.write_str(x + 2, y + 2 + i as u16, mw.saturating_sub(4), text, bg);
-        }
     }
 }

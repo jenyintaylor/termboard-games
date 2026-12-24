@@ -3,16 +3,18 @@
 use std::fmt::Write as _;
 
 use crate::core::{
-    ActionList, Coord, Game, GameMode, GameStatus, InlineText, PromotionChoice, SearchStats, Side,
-    TopologyKind, MAX_GAME_ACTIONS,
+    ActionList, Coord, Game, GameMode, GameStatus, InlineText, PieceView, PromotionChoice,
+    SearchStats, Side, TopologyKind, MAX_GAME_ACTIONS,
 };
 
 use super::boards::{render_cell_board, render_intersection_board};
+use super::menu_render::render_too_small_box;
 use super::panel::{render_panel, PanelState};
+use super::screen_state::DropList;
 use super::surface::{Color, ScreenBuffer, Style};
 use super::widgets::{
-    render_bottom_strip, render_help_modal, render_mode_modal, render_promotion_modal, ACCENT_FG,
-    ALERT_FG, GOOD_FG, WARN_FG,
+    render_bottom_strip, render_drop_modal, render_help_modal, render_mode_modal,
+    render_promotion_modal, ACCENT_FG, ALERT_FG, GOOD_FG, WARN_FG,
 };
 
 /// Piece and chrome glyph palette used by the terminal renderer.
@@ -42,6 +44,13 @@ pub enum RenderModal<'a> {
     None,
     /// Inline promotion choice picker.
     Promotion(&'a [PromotionChoice]),
+    /// Reserve hand drop piece picker (Shogi).
+    DropSelect {
+        /// Droppable reserve options with legal target counts.
+        drops: &'a DropList,
+        /// Highlighted index in `drops`.
+        cursor: usize,
+    },
     /// Three-mode switcher (`HvH`, `EvH`, `EvE`).
     ModeSelect,
     /// Full keybindings help overlay.
@@ -62,7 +71,9 @@ pub struct RenderView<'a> {
     pub cursor: Coord,
     /// Currently selected origin coordinate, if any.
     pub selected: Option<Coord>,
-    /// Legal actions available from `selected`.
+    /// Active reserve piece being targeted for a hand drop, if any.
+    pub drop_piece: Option<PieceView>,
+    /// Legal actions available from `selected` or `drop_piece`.
     pub legal_targets: &'a ActionList<MAX_GAME_ACTIONS>,
     /// Whether the board perspective is flipped (Second side at bottom).
     pub flipped: bool,
@@ -149,14 +160,8 @@ pub fn render_ui(buf: &mut ScreenBuffer, view: &RenderView<'_>) {
 
     let Some(layout) = compute_layout(w, h, geom.rows as u16, geom.cols as u16, is_intersections)
     else {
-        render_too_small(
-            buf,
-            w,
-            h,
-            geom.rows as u16,
-            geom.cols as u16,
-            is_intersections,
-        );
+        let (min_w, min_h) = min_viewport_for(geom.rows as u16, geom.cols as u16, is_intersections);
+        render_too_small_box(buf, w, h, min_w, min_h);
         return;
     };
 
@@ -176,6 +181,9 @@ pub fn render_ui(buf: &mut ScreenBuffer, view: &RenderView<'_>) {
     match view.modal {
         RenderModal::None => {}
         RenderModal::Promotion(choices) => render_promotion_modal(buf, w, h, choices, view.glyphs),
+        RenderModal::DropSelect { drops, cursor } => {
+            render_drop_modal(buf, w, h, drops, cursor, view.glyphs);
+        }
         RenderModal::ModeSelect => {
             render_mode_modal(
                 buf,
@@ -187,13 +195,14 @@ pub fn render_ui(buf: &mut ScreenBuffer, view: &RenderView<'_>) {
                 view.glyphs.is_ascii(),
             );
         }
-        RenderModal::Help => render_help_modal(buf, w, h, view.glyphs.is_ascii()),
+        RenderModal::Help => render_help_modal(buf, w, h, view.game, view.glyphs.is_ascii()),
     }
 }
 
 const MAX_CELL_H: u16 = 12;
 const MIN_PANEL_W: u16 = 26;
 const MAX_PANEL_W: u16 = 44;
+const MIN_FULL_PANEL_H: u16 = 22;
 const PANEL_GAP: u16 = 1;
 
 fn min_viewport_for(rows: u16, cols: u16, is_intersections: bool) -> (u16, u16) {
@@ -227,7 +236,7 @@ fn compute_layout(w: u16, h: u16, rows: u16, cols: u16, is_intersections: bool) 
     if is_intersections {
         let candidates = [(4u16, 2u16), (3, 1), (2, 1)];
         for &(cw, ch) in &candidates {
-            let bw = 3 + cols * cw;
+            let bw = 5 + cols.saturating_sub(1) * cw;
             let bh = rows * ch + 1;
             if bw <= avail_w && bh <= avail_h {
                 return Some(make_layout(
@@ -312,8 +321,19 @@ const fn make_layout(
     let board_x = w.saturating_sub(total_w) / 2;
     let board_y = header_h + avail_h.saturating_sub(bh) / 2;
     let file_y = board_y + bh - 1;
+    let natural_h = bh.saturating_sub(1);
+    let expanded_h = if avail_h < MIN_FULL_PANEL_H {
+        avail_h
+    } else {
+        MIN_FULL_PANEL_H
+    };
     let (panel_x, panel_y, panel_h) = if panel_w > 0 {
-        (board_x + bw + PANEL_GAP, board_y, bh.saturating_sub(1))
+        if natural_h < expanded_h {
+            let py = header_h + avail_h.saturating_sub(expanded_h) / 2;
+            (board_x + bw + PANEL_GAP, py, expanded_h)
+        } else {
+            (board_x + bw + PANEL_GAP, board_y, natural_h)
+        }
     } else {
         (0, 0, 0)
     };
@@ -331,32 +351,6 @@ const fn make_layout(
         panel_w,
         panel_h,
     }
-}
-
-fn render_too_small(
-    buf: &mut ScreenBuffer,
-    w: u16,
-    h: u16,
-    rows: u16,
-    cols: u16,
-    is_intersections: bool,
-) {
-    let (min_w, min_h) = min_viewport_for(rows, cols, is_intersections);
-    let mut msg = InlineText::<40>::new();
-    let _ = write!(msg, "Too small: {}x{}", w, h);
-    let mut hint = InlineText::<40>::new();
-    let _ = write!(hint, "Min {}x{} (q:quit)", min_w, min_h);
-    let y = h / 2;
-    let x1 = w.saturating_sub(msg.len() as u16) / 2;
-    let x2 = w.saturating_sub(hint.len() as u16) / 2;
-    buf.write_str(
-        x1,
-        y.saturating_sub(1),
-        w,
-        msg.as_str(),
-        Style::plain().with_fg(WARN_FG).bold(),
-    );
-    buf.write_str(x2, y, w, hint.as_str(), Style::plain().dim());
 }
 
 fn render_header(buf: &mut ScreenBuffer, w: u16, view: &RenderView<'_>) {

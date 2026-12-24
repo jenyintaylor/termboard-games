@@ -1,23 +1,22 @@
-//! Polymorphic interactive TUI lifecycle, async agent polling, and frame rendering.
+//! Polymorphic interactive TUI state definition, constructors, accessors, and match reset.
 
-use std::fmt::Write as _;
-use std::io;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::core::{
-    ActionList, Coord, GameMode, InlineText, MatchSession, SearchStats, Side, TopologyKind,
-    MAX_GAME_ACTIONS,
+    ActionList, Coord, GameDescriptor, GameMode, InlineText, MatchSession, PieceView, SearchStats,
+    Side, TopologyKind, MAX_GAME_ACTIONS,
 };
 
-use super::controller::default_cursor;
-use super::input::{decode_bytes, KeyEvent};
+use super::controller_nav::default_cursor;
+use super::instructions_render::{MIN_INSTR_H, MIN_INSTR_W};
+use super::menu_render::{MIN_MENU_H, MIN_MENU_W};
 use super::panel::PanelState;
-use super::render::{compute_layout_for, render_ui, GlyphMode, RenderModal, RenderView};
-use super::surface::ScreenBuffer;
-use super::terminal::{
-    interrupt_requested, poll_read_bytes, take_resize_flag, terminal_size, PollRead, TerminalGuard,
+use super::render::{compute_layout_for, GlyphMode};
+use super::screen_state::{
+    ActiveScreen, DropList, InstructionsReturn, MatchSpec, MenuState, StartConfig, StartScreen,
 };
-use super::worker::{AgentWorker, WorkerOutcome};
+use super::surface::ScreenBuffer;
+use super::worker::AgentWorker;
 
 pub(crate) const MIN_EVE_DELAY_MS: u64 = 0;
 pub(crate) const MAX_EVE_DELAY_MS: u64 = 2000;
@@ -25,8 +24,20 @@ pub(crate) const EVE_DELAY_STEP_MS: u64 = 100;
 
 /// Polymorphic factory building concrete `MatchSession` objects for `TuiApp`.
 pub trait SessionFactory {
-    /// Builds a fresh `MatchSession` for `mode`.
+    /// Builds a fresh `MatchSession` for `mode` (single-game default).
     fn create_session(&self, mode: GameMode) -> MatchSession;
+
+    /// Returns the static catalog of games shown in the Main Menu and Instructions viewer.
+    #[inline]
+    fn catalog(&self) -> &'static [GameDescriptor] {
+        &[]
+    }
+
+    /// Builds a fresh `MatchSession` matching `spec` (catalog game, board size, and mode).
+    fn create_match(&self, spec: MatchSpec) -> MatchSession {
+        let _ = (spec.game_index, spec.board_size);
+        self.create_session(spec.mode)
+    }
 }
 
 /// Runtime UI configuration options independent of any specific board game.
@@ -46,6 +57,7 @@ pub struct TuiConfig {
 pub(crate) enum ActiveModal {
     None,
     Promotion { from: Coord, to: Coord },
+    DropSelect,
     ModeSelect,
     Help,
 }
@@ -54,10 +66,18 @@ pub(crate) enum ActiveModal {
 pub struct TuiApp<F: SessionFactory> {
     pub(crate) factory: F,
     pub(crate) session: MatchSession,
+    pub(crate) active_spec: MatchSpec,
+    pub(crate) active_screen: ActiveScreen,
+    pub(crate) has_active_match: bool,
+    pub(crate) menu: MenuState,
     pub(crate) worker: AgentWorker,
     pub(crate) screen: ScreenBuffer,
     pub(crate) cursor: Coord,
     pub(crate) selected: Option<Coord>,
+    pub(crate) drop_piece: Option<PieceView>,
+    pub(crate) drop_return_cursor: Coord,
+    pub(crate) drop_options: DropList,
+    pub(crate) drop_cursor: usize,
     pub(crate) legal_targets: ActionList<MAX_GAME_ACTIONS>,
     pub(crate) flipped: bool,
     pub(crate) glyphs: GlyphMode,
@@ -75,9 +95,27 @@ pub struct TuiApp<F: SessionFactory> {
 }
 
 impl<F: SessionFactory> TuiApp<F> {
-    /// Constructs a new interactive TUI coordinator for the configured mode.
+    /// Constructs a new interactive TUI coordinator launching directly into the match.
     pub fn new(factory: F, config: TuiConfig, width: u16, height: u16) -> Self {
-        let session = factory.create_session(config.mode);
+        Self::new_with_start(factory, config, StartConfig::default(), width, height)
+    }
+
+    /// Constructs a new interactive TUI coordinator with explicit initial screen and game selection.
+    pub fn new_with_start(
+        factory: F,
+        config: TuiConfig,
+        start: StartConfig,
+        width: u16,
+        height: u16,
+    ) -> Self {
+        let catalog = factory.catalog();
+        let menu = MenuState::new(catalog, start.game_index, start.board_size, config.mode);
+        let spec = MatchSpec {
+            game_index: menu.game_index,
+            board_size: menu.selected_board_size(catalog),
+            mode: config.mode,
+        };
+        let session = factory.create_match(spec);
         let worker = AgentWorker::new();
         let flipped = config.flipped
             || matches!(
@@ -97,15 +135,44 @@ impl<F: SessionFactory> TuiApp<F> {
             geom.cols,
             is_inter,
         );
-        let too_small = layout.is_none();
+        let too_small = match start.screen {
+            StartScreen::MainMenu => screen.width() < MIN_MENU_W || screen.height() < MIN_MENU_H,
+            StartScreen::Instructions { .. } => {
+                screen.width() < MIN_INSTR_W || screen.height() < MIN_INSTR_H
+            }
+            StartScreen::Match => layout.is_none(),
+        };
         let panel_vis = layout.is_some_and(|l| l.has_panel());
+        let (active_screen, has_active_match) = match start.screen {
+            StartScreen::Match => (ActiveScreen::Match, true),
+            StartScreen::MainMenu => (ActiveScreen::MainMenu, false),
+            StartScreen::Instructions { tab } => {
+                let max_tab = catalog.len().saturating_sub(1);
+                (
+                    ActiveScreen::Instructions {
+                        tab: tab.min(max_tab),
+                        scroll: 0,
+                        return_to: InstructionsReturn::MainMenu,
+                    },
+                    false,
+                )
+            }
+        };
         let mut app = Self {
             factory,
             session,
+            active_spec: spec,
+            active_screen,
+            has_active_match,
+            menu,
             worker,
             screen,
             cursor,
             selected: None,
+            drop_piece: None,
+            drop_return_cursor: cursor,
+            drop_options: DropList::new(),
+            drop_cursor: 0,
             legal_targets: ActionList::new(),
             flipped,
             glyphs: config.glyphs,
@@ -133,6 +200,24 @@ impl<F: SessionFactory> TuiApp<F> {
         &self.session
     }
 
+    /// Returns the currently displayed top-level screen.
+    #[inline]
+    pub const fn active_screen(&self) -> ActiveScreen {
+        self.active_screen
+    }
+
+    /// Returns the Main Menu selection state.
+    #[inline]
+    pub const fn menu(&self) -> &MenuState {
+        &self.menu
+    }
+
+    /// Returns true if a match is currently active and resumable from the Main Menu.
+    #[inline]
+    pub const fn has_active_match(&self) -> bool {
+        self.has_active_match
+    }
+
     /// Returns the current keyboard cursor coordinate.
     #[inline]
     pub const fn cursor(&self) -> Coord {
@@ -143,6 +228,12 @@ impl<F: SessionFactory> TuiApp<F> {
     #[inline]
     pub const fn selected(&self) -> Option<Coord> {
         self.selected
+    }
+
+    /// Returns the reserve piece currently being targeted for drop, if any.
+    #[inline]
+    pub const fn drop_piece(&self) -> Option<PieceView> {
+        self.drop_piece
     }
 
     /// Returns the current footer status message.
@@ -169,221 +260,29 @@ impl<F: SessionFactory> TuiApp<F> {
         self.eve_paused
     }
 
-    /// Runs the full interactive TTY event loop until the user quits, EOF, or signal exit.
-    pub fn run_interactive(&mut self) -> io::Result<()> {
-        let mut guard = TerminalGuard::enter()?;
-        let (mut w, mut h) = terminal_size();
-        self.screen.resize(w, h);
-        self.dirty = true;
-
-        let mut raw_buf = [0u8; 64];
-        let mut keys = [KeyEvent::Escape; 64];
-
-        loop {
-            if interrupt_requested() {
-                break;
+    pub(crate) fn sync_viewport_fit(&mut self) {
+        let w = self.screen.width();
+        let h = self.screen.height();
+        self.viewport_too_small = match self.active_screen {
+            ActiveScreen::MainMenu => w < MIN_MENU_W || h < MIN_MENU_H,
+            ActiveScreen::Instructions { .. } => w < MIN_INSTR_W || h < MIN_INSTR_H,
+            ActiveScreen::Match => {
+                let geom = self.session.game().board().geometry();
+                let is_inter = geom.topology == TopologyKind::Intersections;
+                compute_layout_for(w, h, geom.rows, geom.cols, is_inter).is_none()
             }
-            if take_resize_flag() {
-                let (nw, nh) = terminal_size();
-                if nw != w || nh != h {
-                    w = nw;
-                    h = nh;
-                    self.screen.resize(w, h);
-                    self.dirty = true;
-                }
-            }
+        };
+    }
 
-            self.tick_agent();
-
-            if self.dirty {
-                let frame = self.render_diff_frame(w, h);
-                guard.write_frame(frame)?;
-                self.dirty = false;
-            }
-
-            match poll_read_bytes(&mut raw_buf, 25)? {
-                PollRead::Timeout => {}
-                PollRead::Eof => break,
-                PollRead::Bytes(read_n) => {
-                    let count = decode_bytes(&raw_buf[..read_n], &mut keys);
-                    let mut should_quit = false;
-                    for &key in &keys[..count] {
-                        if !self.handle_key(key) {
-                            should_quit = true;
-                            break;
-                        }
-                    }
-                    if should_quit {
-                        break;
-                    }
-                }
-            }
-        }
-
+    pub(crate) fn launch_match(&mut self, spec: MatchSpec, auto_flip: bool) {
         self.worker.cancel_session();
-        Ok(())
-    }
-
-    /// Renders the current state into the internal double buffer and returns minimal ANSI diff.
-    pub fn render_diff_frame(&mut self, width: u16, height: u16) -> &[u8] {
-        self.screen.resize(width, height);
-        self.draw_into_buffer();
-        self.screen.diff_into_output()
-    }
-
-    /// Renders a complete line-delimited ANSI frame for `--once` inspection and screenshots.
-    pub fn render_snapshot(&mut self, width: u16, height: u16) -> &[u8] {
-        self.screen.resize(width, height);
-        self.draw_into_buffer();
-        self.screen.render_snapshot_lines()
-    }
-
-    fn draw_into_buffer(&mut self) {
-        let geom = self.session.game().board().geometry();
-        let is_inter = geom.topology == TopologyKind::Intersections;
-        let layout = compute_layout_for(
-            self.screen.width(),
-            self.screen.height(),
-            geom.rows,
-            geom.cols,
-            is_inter,
-        );
-        self.viewport_too_small = layout.is_none();
-        self.panel
-            .set_visible(layout.is_some_and(|l| l.has_panel()));
-        let modal = match self.modal {
-            ActiveModal::None => RenderModal::None,
-            ActiveModal::Promotion { from, to } => {
-                RenderModal::Promotion(self.session.game().promotion_choices(from, to))
-            }
-            ActiveModal::ModeSelect => RenderModal::ModeSelect,
-            ActiveModal::Help => RenderModal::Help,
-        };
-        let view = RenderView {
-            game: self.session.game(),
-            mode: self.session.mode(),
-            first_name: self.session.player_name(Side::First),
-            second_name: self.session.player_name(Side::Second),
-            cursor: self.cursor,
-            selected: self.selected,
-            legal_targets: &self.legal_targets,
-            flipped: self.flipped,
-            glyphs: self.glyphs,
-            agent_thinking: self.worker.is_thinking(),
-            eve_paused: self.eve_paused,
-            eve_delay_ms: self.eve_delay_ms,
-            last_stats: self.last_stats,
-            status_note: self.status_note.as_str(),
-            panel: &self.panel,
-            modal,
-        };
-        render_ui(&mut self.screen, &view);
-    }
-
-    pub(crate) fn current_panel_height(&self) -> u16 {
-        let geom = self.session.game().board().geometry();
-        let is_inter = geom.topology == TopologyKind::Intersections;
-        compute_layout_for(
-            self.screen.width(),
-            self.screen.height(),
-            geom.rows,
-            geom.cols,
-            is_inter,
-        )
-        .map_or(0, |l| l.panel_h)
-    }
-
-    /// Advances asynchronous engine polling and scheduling without blocking.
-    pub fn tick_agent(&mut self) {
-        if let Some(outcome) = self.worker.poll_reply() {
-            match outcome {
-                WorkerOutcome::ReturnedPlayer { side, player } => {
-                    self.eve_step_pending = false;
-                    self.session.checkin_player(side, player);
-                }
-                WorkerOutcome::Completed {
-                    side,
-                    player,
-                    decision,
-                } => {
-                    self.session.checkin_player(side, player);
-                    let blocked = self.modal != ActiveModal::None
-                        || (self.session.mode() == GameMode::EvE
-                            && self.eve_paused
-                            && !self.eve_step_pending);
-                    if !blocked && side == self.session.game().side_to_move() {
-                        self.eve_step_pending = false;
-                        self.apply_agent_decision(decision);
-                    }
-                }
-            }
-            self.dirty = true;
-        }
-
-        if self.agent_halted || self.modal != ActiveModal::None || self.worker.is_busy() {
-            return;
-        }
-        if !self.session.is_agent_turn() {
-            return;
-        }
-        if self.session.mode() == GameMode::EvE && self.eve_paused && !self.eve_step_pending {
-            return;
-        }
-        if Instant::now() < self.next_agent_at && !self.eve_step_pending {
-            return;
-        }
-
-        let side = self.session.game().side_to_move();
-        let Some(player) = self.session.checkout_player(side) else {
-            return;
-        };
-        let snapshot = self.session.game().clone_game();
-        if let Err(returned) = self.worker.start_think(side, player, snapshot) {
-            self.session.checkin_player(side, returned);
-            return;
-        }
-        self.dirty = true;
-    }
-
-    fn apply_agent_decision(&mut self, decision: Option<crate::core::AgentDecision>) {
-        let Some(decision) = decision else {
-            self.agent_halted = true;
-            self.set_note("Engine halted: no legal action");
-            return;
-        };
-        match self.session.apply_action(decision.action) {
-            Ok(rec) => {
-                self.last_stats = Some(decision.stats);
-                self.selected = None;
-                self.legal_targets.clear();
-                let mut note = InlineText::<96>::new();
-                let _ = write!(
-                    note,
-                    "{} played {}",
-                    self.session.game().side_label(rec.side),
-                    rec.notation.as_str()
-                );
-                self.status_note = note;
-                let delay = if self.session.mode() == GameMode::EvE {
-                    self.eve_delay_ms
-                } else {
-                    0
-                };
-                self.next_agent_at = Instant::now() + Duration::from_millis(delay);
-            }
-            Err(err) => {
-                self.agent_halted = true;
-                let mut note = InlineText::<96>::new();
-                let _ = write!(note, "Engine halted: {} (press r to restart)", err);
-                self.status_note = note;
-            }
-        }
-    }
-
-    pub(crate) fn reset_match(&mut self, mode: GameMode, auto_flip: bool) {
-        self.worker.cancel_session();
-        self.session = self.factory.create_session(mode);
+        self.active_spec = spec;
+        self.session = self.factory.create_match(spec);
+        self.has_active_match = true;
+        self.active_screen = ActiveScreen::Match;
+        self.modal = ActiveModal::None;
         self.selected = None;
+        self.drop_piece = None;
         self.legal_targets.clear();
         self.last_stats = None;
         self.panel.reset_match_state();
@@ -393,13 +292,21 @@ impl<F: SessionFactory> TuiApp<F> {
         self.next_agent_at = Instant::now();
         if auto_flip {
             self.flipped = matches!(
-                mode,
+                spec.mode,
                 GameMode::EvH {
                     human_side: Side::Second
                 }
             );
         }
         self.cursor = default_cursor(self.session.game(), self.flipped);
+        self.sync_viewport_fit();
+        self.set_note("");
+    }
+
+    pub(crate) fn reset_match(&mut self, mode: GameMode, auto_flip: bool) {
+        let mut spec = self.active_spec;
+        spec.mode = mode;
+        self.launch_match(spec, auto_flip);
     }
 
     pub(crate) fn set_note(&mut self, text: &str) {

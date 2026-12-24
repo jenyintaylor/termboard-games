@@ -10,6 +10,7 @@ use super::surface::Color;
 use super::widgets::{ACCENT_FG, ALERT_FG, GOOD_FG, WARN_FG};
 
 pub(crate) fn section_title(
+    base_title: &str,
     sec: PanelSection,
     exp: bool,
     off: usize,
@@ -21,14 +22,14 @@ pub(crate) fn section_title(
     if show_range {
         let (s, e) = (off + 1, (off + vis).min(total));
         if exp {
-            let _ = write!(out, "{} [{}-{}/{}][-]", sec.title(), s, e, total);
+            let _ = write!(out, "{} [{}-{}/{}][-]", base_title, s, e, total);
         } else {
-            let _ = write!(out, "{} [{}-{}/{}]", sec.title(), s, e, total);
+            let _ = write!(out, "{} [{}-{}/{}]", base_title, s, e, total);
         }
     } else if exp {
-        let _ = write!(out, "{} [-]", sec.title());
+        let _ = write!(out, "{} [-]", base_title);
     } else {
-        out.push_str(sec.title());
+        out.push_str(base_title);
     }
     out
 }
@@ -64,6 +65,12 @@ pub(crate) fn format_event_detail(
     let mut out = InlineText::<64>::new();
     match game.status() {
         GameStatus::Win { winner, reason } => {
+            if let Some(tel) = game.telemetry() {
+                if !tel.extra_line.is_empty() {
+                    out.push_str(tel.extra_line.as_str());
+                    return (out, WARN_FG);
+                }
+            }
             let _ = write!(out, "{} - {} wins", reason, game.side_label(winner));
             (out, WARN_FG)
         }
@@ -106,6 +113,12 @@ pub(crate) fn format_event_detail(
             ) {
                 out.push_str("Promoted piece");
                 (out, GOOD_FG)
+            } else if matches!(last.action, Action::Drop { .. }) {
+                out.push_str("Dropped from hand");
+                (out, GOOD_FG)
+            } else if matches!(last.action, Action::Pass) {
+                out.push_str("Passed turn");
+                (out, ACCENT_FG)
             } else {
                 let _ = write!(out, "Turn: {}", game.side_label(game.side_to_move()));
                 (out, GOOD_FG)

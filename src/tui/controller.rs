@@ -3,15 +3,13 @@
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use crate::core::{
-    Action, ActionList, Coord, Game, GameMode, InlineText, PromotionChoice, Side, TopologyKind,
-    MAX_GAME_ACTIONS,
-};
+use crate::core::{Action, Coord, GameMode, InlineText, Side, TopologyKind, MAX_GAME_ACTIONS};
 
 use super::app::{ActiveModal, SessionFactory, TuiApp, EVE_DELAY_STEP_MS, MAX_EVE_DELAY_MS};
+use super::controller_nav::{collect_unique_targets, pick_promotion, pick_target_in_direction};
 use super::input::KeyEvent;
 use super::panel::{panel_scroll_bounds, FocusTarget};
-use super::render::format_coord;
+use super::screen_state::{ActiveScreen, InstructionsReturn};
 
 impl<F: SessionFactory> TuiApp<F> {
     /// Processes a single keyboard event; returns `false` when the application should exit.
@@ -24,12 +22,32 @@ impl<F: SessionFactory> TuiApp<F> {
         }
 
         self.dirty = true;
+        match self.active_screen {
+            ActiveScreen::MainMenu => return self.handle_menu_key(key),
+            ActiveScreen::Instructions {
+                tab,
+                scroll,
+                return_to,
+            } => return self.handle_instructions_key(tab, scroll, return_to, key),
+            ActiveScreen::Match => {}
+        }
+
         match self.modal {
             ActiveModal::Promotion { from, to } => {
                 self.handle_promotion_key(from, to, key);
                 return true;
             }
+            ActiveModal::DropSelect => {
+                if key == KeyEvent::Quit {
+                    return false;
+                }
+                self.handle_drop_modal_key(key);
+                return true;
+            }
             ActiveModal::ModeSelect => {
+                if key == KeyEvent::Quit {
+                    return false;
+                }
                 self.handle_mode_key(key);
                 return true;
             }
@@ -70,6 +88,8 @@ impl<F: SessionFactory> TuiApp<F> {
             KeyEvent::Down => self.move_cursor(1, 0),
             KeyEvent::SelectConfirm => self.handle_space(),
             KeyEvent::Unselect | KeyEvent::Escape => self.clear_selection(),
+            KeyEvent::DropPiece => self.open_drop_picker(),
+            KeyEvent::PassTurn => self.handle_pass_key(),
             other => return self.handle_global_key(other),
         }
         true
@@ -107,6 +127,14 @@ impl<F: SessionFactory> TuiApp<F> {
 
     fn handle_global_key(&mut self, key: KeyEvent) -> bool {
         match key {
+            KeyEvent::MainMenu => {
+                if !self.factory.catalog().is_empty() {
+                    self.open_main_menu();
+                }
+            }
+            KeyEvent::Instructions => {
+                self.open_instructions(InstructionsReturn::Match);
+            }
             KeyEvent::ModeMenu => {
                 self.worker.cancel_turn();
                 self.modal = ActiveModal::ModeSelect;
@@ -168,6 +196,12 @@ impl<F: SessionFactory> TuiApp<F> {
     }
 
     fn clear_selection(&mut self) {
+        if self.drop_piece.take().is_some() {
+            self.legal_targets.clear();
+            self.cursor = self.drop_return_cursor;
+            self.set_note("Drop cancelled");
+            return;
+        }
         if let Some(origin) = self.selected.take() {
             self.legal_targets.clear();
             self.cursor = origin;
@@ -182,7 +216,7 @@ impl<F: SessionFactory> TuiApp<F> {
         } else {
             (dr_screen, dc_screen)
         };
-        if self.selected.is_some() {
+        if self.selected.is_some() || self.drop_piece.is_some() {
             let mut targets = [Coord::new(0, 0); MAX_GAME_ACTIONS];
             let count = collect_unique_targets(&self.legal_targets, &mut targets);
             if let Some(next) = pick_target_in_direction(&targets[..count], self.cursor, dr, dc) {
@@ -206,32 +240,44 @@ impl<F: SessionFactory> TuiApp<F> {
             return;
         }
 
+        if self.drop_piece.is_some() {
+            self.confirm_drop_target();
+            return;
+        }
+
         let geom = self.session.game().board().geometry();
         if geom.topology == TopologyKind::Intersections {
             let place = Action::Place { at: self.cursor };
-            if self.session.apply_action(place).is_ok() {
+            if let Ok(rec) = self.session.apply_action(place) {
                 self.next_agent_at = Instant::now();
-                self.set_note("Placed stone");
+                let mut note = InlineText::<96>::new();
+                let _ = write!(
+                    note,
+                    "{} placed {}",
+                    self.session.game().side_label(rec.side),
+                    rec.notation.as_str()
+                );
+                self.status_note = note;
             } else {
-                self.set_note("Illegal placement at cursor");
+                self.set_note("Illegal placement (occupied, suicide, or superko)");
             }
             return;
         }
 
         match self.selected {
-            None => self.select_at_cursor(geom.rows),
-            Some(from) => self.confirm_target(from, geom.rows),
+            None => self.select_at_cursor(),
+            Some(from) => self.confirm_target(from),
         }
     }
 
-    fn select_at_cursor(&mut self, rows: u8) {
+    fn select_at_cursor(&mut self) {
         self.legal_targets.clear();
         self.session
             .game()
             .legal_targets_from(self.cursor, &mut self.legal_targets);
         let mut unique = [Coord::new(0, 0); MAX_GAME_ACTIONS];
         let unique_count = collect_unique_targets(&self.legal_targets, &mut unique);
-        let sq = format_coord(self.cursor, rows);
+        let sq = self.session.game().board().format_coord(self.cursor);
         let mut note = InlineText::<96>::new();
         if unique_count == 0 {
             let side_label = self
@@ -257,7 +303,7 @@ impl<F: SessionFactory> TuiApp<F> {
         self.status_note = note;
     }
 
-    fn confirm_target(&mut self, from: Coord, rows: u8) {
+    fn confirm_target(&mut self, from: Coord) {
         let to = self.cursor;
         if to == from {
             self.set_note("Move cursor to a highlighted target + Space, or u to unselect");
@@ -268,8 +314,8 @@ impl<F: SessionFactory> TuiApp<F> {
             .iter()
             .any(|a| a.target_coord() == Some(to));
         if !is_target {
-            let fsq = format_coord(from, rows);
-            let tsq = format_coord(to, rows);
+            let fsq = self.session.game().board().format_coord(from);
+            let tsq = self.session.game().board().format_coord(to);
             let mut note = InlineText::<96>::new();
             let _ = write!(
                 note,
@@ -300,10 +346,11 @@ impl<F: SessionFactory> TuiApp<F> {
         });
     }
 
-    fn execute_human_action(&mut self, action: Action) {
+    pub(crate) fn execute_human_action(&mut self, action: Action) {
         match self.session.apply_action(action) {
             Ok(rec) => {
                 self.selected = None;
+                self.drop_piece = None;
                 self.legal_targets.clear();
                 self.next_agent_at = Instant::now();
                 let mut note = InlineText::<96>::new();
@@ -366,82 +413,4 @@ impl<F: SessionFactory> TuiApp<F> {
             self.status_note = note;
         }
     }
-}
-
-fn collect_unique_targets(
-    actions: &ActionList<MAX_GAME_ACTIONS>,
-    out: &mut [Coord; MAX_GAME_ACTIONS],
-) -> usize {
-    let mut len = 0usize;
-    for action in actions.iter() {
-        let Some(coord) = action.target_coord() else {
-            continue;
-        };
-        if !out[..len].contains(&coord) {
-            out[len] = coord;
-            len += 1;
-        }
-    }
-    len
-}
-
-fn pick_target_in_direction(targets: &[Coord], current: Coord, dr: i16, dc: i16) -> Option<Coord> {
-    let mut best: Option<(Coord, (i16, i16, u8, u8))> = None;
-    for &cand in targets {
-        if cand == current {
-            continue;
-        }
-        let dy = cand.row as i16 - current.row as i16;
-        let dx = cand.col as i16 - current.col as i16;
-        let primary = dy * dr + dx * dc;
-        if primary <= 0 {
-            continue;
-        }
-        let perp = (dy * dc - dx * dr).abs();
-        let score = (perp, primary, cand.row, cand.col);
-        if best.is_none_or(|(_, best_score)| score < best_score) {
-            best = Some((cand, score));
-        }
-    }
-    best.map(|(coord, _)| coord)
-}
-
-pub(crate) fn default_cursor(game: &dyn Game, flipped: bool) -> Coord {
-    let geom = game.board().geometry();
-    let mid_col = geom.cols / 2;
-    let row = if geom.rows >= 4 {
-        if flipped {
-            1
-        } else {
-            geom.rows - 2
-        }
-    } else {
-        geom.rows / 2
-    };
-    Coord::new(row, mid_col)
-}
-
-fn pick_promotion(choices: &[PromotionChoice], key: KeyEvent) -> Option<PromotionChoice> {
-    if let KeyEvent::Digit(d) = key {
-        let idx = d.saturating_sub(1) as usize;
-        return choices.get(idx).copied();
-    }
-    if key == KeyEvent::Enter || key == KeyEvent::SelectConfirm {
-        return choices.first().copied();
-    }
-    let ch = match key {
-        KeyEvent::Quit => Some('q'),
-        KeyEvent::Restart => Some('r'),
-        KeyEvent::Left => Some('h'),
-        KeyEvent::Down => Some('j'),
-        KeyEvent::Up => Some('k'),
-        KeyEvent::Right => Some('l'),
-        KeyEvent::ModeMenu => Some('m'),
-        KeyEvent::TogglePause => Some('p'),
-        KeyEvent::StepAgent => Some('n'),
-        KeyEvent::FlipBoard => Some('f'),
-        KeyEvent::Char(c) => Some(c),
-        _ => None,
-    }?;
-    choices.iter().copied().find(|c| c.key == ch)
 }

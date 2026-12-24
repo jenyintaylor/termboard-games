@@ -7,9 +7,12 @@ use crate::core::{Action, Coord, InlineText, PieceView, Side};
 use super::render::{GlyphMode, Layout, RenderView};
 use super::sprites::render_sprite;
 use super::surface::{Color, ScreenBuffer, Style};
-use super::widgets::{ACCENT_FG, ALERT_FG, CURSOR_FG, GOOD_FG};
+use super::widgets::{ACCENT_FG, ALERT_FG, CURSOR_FG, GOOD_FG, WARN_FG};
+
+pub use super::intersection_board::render_intersection_board;
 
 const BLACK_PIECE_FG: Color = Color::Ansi(6);
+const PROMOTED_SECOND_FG: Color = Color::Ansi(13);
 /// Muted dark charcoal background used to shade dark board squares.
 pub const DARK_SQUARE_BG: Color = Color::Indexed(236);
 
@@ -63,8 +66,9 @@ pub fn render_cell_board(buf: &mut ScreenBuffer, layout: &Layout, view: &RenderV
     for disp_r in 0..rows {
         let board_r = map_axis(disp_r, rows, view.flipped);
         let sq_y = origin_y + disp_r * stride_y;
+        let rlbl = board.row_label(board_r as u8);
         let mut rtxt = InlineText::<4>::new();
-        let _ = write!(rtxt, "{:>2}", rows - board_r);
+        let _ = write!(rtxt, "{:>2}", rlbl.as_str());
         buf.write_str(
             layout.board_x,
             sq_y + center_dy,
@@ -85,7 +89,8 @@ pub fn render_cell_board(buf: &mut ScreenBuffer, layout: &Layout, view: &RenderV
 
     for disp_c in 0..cols {
         let board_c = map_axis(disp_c, cols, view.flipped);
-        let ch_lbl = (b'a' + (board_c as u8 % 26)) as char;
+        let clbl = board.col_label(board_c as u8);
+        let ch_lbl = clbl.as_str().chars().next().unwrap_or('?');
         buf.put(
             origin_x + disp_c * stride_x + center_dx,
             layout.file_y,
@@ -159,7 +164,13 @@ fn render_square(
                     pstyle = pstyle.with_fg(GOOD_FG).with_bg(sq_bg).bold().reverse();
                 }
             }
-            buf.put(sq_x + center_dx, sq_y + center_dy, glyph, pstyle);
+            if pv.promoted && pv.sprite.is_none() && cw >= 4 {
+                let gx = if cw == 4 { sq_x + 2 } else { sq_x + center_dx };
+                buf.put(gx.saturating_sub(1), sq_y + center_dy, '+', pstyle);
+                buf.put(gx, sq_y + center_dy, glyph, pstyle);
+            } else {
+                buf.put(sq_x + center_dx, sq_y + center_dy, glyph, pstyle);
+            }
         }
     } else if is_target {
         let marker = if ascii { '*' } else { '●' };
@@ -194,82 +205,6 @@ fn render_square(
         draw_square_markers(buf, sq_x, sq_y, cw, ch, center_dy, vis);
     } else if cw == 2 {
         draw_compact_marker(buf, sq_x + 1, sq_y + center_dy, vis);
-    }
-}
-
-/// Renders an intersection-based board (Go) scaled cleanly to `layout.cell_w x layout.cell_h`.
-pub fn render_intersection_board(buf: &mut ScreenBuffer, layout: &Layout, view: &RenderView<'_>) {
-    let board = view.game.board();
-    let geom = board.geometry();
-    let rows = geom.rows as u16;
-    let cols = geom.cols as u16;
-    let cw = layout.cell_w;
-    let ch = layout.cell_h;
-    let check_sq = view.game.in_check_coord();
-    let line_style = Style::plain().dim();
-    let ascii = view.glyphs.is_ascii();
-    let horiz = if ascii { '-' } else { '─' };
-    let vert = if ascii { '|' } else { '│' };
-    let cross = if ascii { '+' } else { '┼' };
-
-    for disp_r in 0..rows {
-        let board_r = map_axis(disp_r, rows, view.flipped);
-        let ry = layout.board_y + disp_r * ch;
-        let mut rtxt = InlineText::<4>::new();
-        let _ = write!(rtxt, "{:>2}", rows - board_r);
-        buf.write_str(layout.board_x, ry, 2, rtxt.as_str(), line_style);
-
-        for disp_c in 0..cols {
-            let board_c = map_axis(disp_c, cols, view.flipped);
-            let coord = Coord::new(board_r as u8, board_c as u8);
-            let cx = layout.board_x + 3 + disp_c * cw;
-            if disp_c + 1 < cols {
-                for dx in 1..cw {
-                    buf.put(cx + dx, ry, horiz, line_style);
-                }
-            }
-            if disp_r + 1 < rows {
-                for dy in 1..ch {
-                    buf.put(cx, ry + dy, vert, line_style);
-                }
-            }
-            let is_cursor = coord == view.cursor;
-            let is_selected = view.selected == Some(coord);
-            let is_check = check_sq == Some(coord);
-            let piece = board.piece_at_view(coord);
-            let (glyph, mut st) = if let Some(pv) = piece {
-                (
-                    display_glyph(pv, view.glyphs),
-                    piece_style(
-                        pv,
-                        view.glyphs,
-                        is_check,
-                        is_selected,
-                        false,
-                        Color::Default,
-                    ),
-                )
-            } else {
-                (cross, line_style)
-            };
-            if is_cursor {
-                st = st.with_fg(CURSOR_FG).bold().reverse();
-            } else if is_selected {
-                st = st.with_fg(GOOD_FG).bold().reverse();
-            }
-            buf.put(cx, ry, glyph, st);
-        }
-    }
-
-    for disp_c in 0..cols {
-        let board_c = map_axis(disp_c, cols, view.flipped);
-        let ch_lbl = (b'a' + (board_c as u8 % 26)) as char;
-        buf.put(
-            layout.board_x + 3 + disp_c * cw,
-            layout.file_y,
-            ch_lbl,
-            line_style,
-        );
     }
 }
 
@@ -452,9 +387,21 @@ fn piece_style(
         let st = Style::plain().with_fg(GOOD_FG).with_bg(sq_bg).bold();
         return if is_sprite { st } else { st.reverse() };
     }
+    if pv.promoted && pv.sprite.is_none() {
+        return match pv.side {
+            Side::First => Style::plain().with_fg(WARN_FG).with_bg(sq_bg).bold(),
+            Side::Second => Style::plain()
+                .with_fg(PROMOTED_SECOND_FG)
+                .with_bg(sq_bg)
+                .bold(),
+        };
+    }
     match (glyphs, pv.side) {
         (_, Side::First) => Style::plain().with_bg(sq_bg).bold(),
         (GlyphMode::Nerd, Side::Second) => Style::plain().with_fg(BLACK_PIECE_FG).with_bg(sq_bg),
+        (_, Side::Second) if pv.sprite.is_none() => {
+            Style::plain().with_fg(BLACK_PIECE_FG).with_bg(sq_bg)
+        }
         (_, Side::Second) => Style::plain().with_bg(sq_bg),
     }
 }
