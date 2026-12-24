@@ -9,8 +9,8 @@ const SECTIONS: &[InstructionSection] = &[
         heading: "OBJECTIVE",
         lines: &[
             "Surround more total area (stones on board + enclosed empty territory) than your opponent.",
-            "Play on 9x9, 13x13, or 19x19 intersections (columns A-T skipping I; hoshi star points marked ╋).",
-            "Black (● cyan) moves first; White (○ white) moves second and receives +6.5 komi.",
+            "Play on 9x9, 13x13, or 19x19 intersections (columns A-T skipping I; hoshi star points marked •).",
+            "Black (● cyan) moves first; White (● white) moves second and receives +6.5 komi.",
         ],
     },
     InstructionSection {

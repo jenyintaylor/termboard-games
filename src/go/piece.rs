@@ -1,6 +1,8 @@
 //! Concrete Go stone piece implementing `core::Piece`.
 
-use crate::core::{Piece, Side};
+use crate::core::{Piece, Side, SpriteMask};
+
+use super::sprites::{go_stone_masks, go_stone_sprite};
 
 /// Concrete Go stone belonging to Black (`Side::First`) or White (`Side::Second`).
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
@@ -41,10 +43,7 @@ impl Piece for GoStone {
 
     #[inline]
     fn symbol_unicode(&self) -> &'static str {
-        match self.side {
-            Side::First => "●",
-            Side::Second => "○",
-        }
+        "●"
     }
 
     #[inline]
@@ -53,6 +52,16 @@ impl Piece for GoStone {
             Side::First => 'X',
             Side::Second => 'O',
         }
+    }
+
+    #[inline]
+    fn sprite(&self) -> Option<SpriteMask> {
+        Some(go_stone_sprite())
+    }
+
+    #[inline]
+    fn sprite_masks(&self) -> &'static [SpriteMask] {
+        go_stone_masks()
     }
 
     #[inline]

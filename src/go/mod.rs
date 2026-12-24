@@ -12,6 +12,7 @@ pub mod piece;
 pub mod regions;
 pub mod rules;
 pub mod search;
+pub mod sprites;
 pub mod tt;
 pub mod types;
 pub mod zobrist;
