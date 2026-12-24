@@ -13,6 +13,7 @@ pub mod piece;
 mod promo;
 pub mod search;
 pub mod sfen;
+pub mod sprites;
 pub mod tt;
 pub mod zobrist;
 

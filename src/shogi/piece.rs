@@ -1,8 +1,9 @@
 //! Shogi piece kinds, hand piece indexing, and crisp zero-tofu piece visuals.
 
-use crate::core::{Piece, Side};
+use crate::core::{Piece, Side, SpriteMask};
 
 pub use super::hand::{HandPieceKind, HAND_KIND_COUNT};
+use super::sprites::{shogi_sprite, shogi_sprite_masks};
 
 /// All 14 Shogi piece kinds (8 base pieces and 6 promoted forms).
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
@@ -221,35 +222,24 @@ impl ShogiPieceKind {
         }
     }
 
-    /// Returns a crisp, universally renderable single-character Unicode glyph (zero CJK tofu).
+    /// Returns a crisp, single-character zero-tofu Shogi token (`K..P`, `D`, `H`, `T`, `s/n/l`).
     #[inline]
-    pub const fn unicode_glyph(self, side: Side) -> &'static str {
-        match (self, side) {
-            (Self::King, Side::First) => "♔",
-            (Self::King, Side::Second) => "♚",
-            (Self::Rook, Side::First) => "♖",
-            (Self::Rook, Side::Second) => "♜",
-            (Self::Bishop, Side::First) => "♗",
-            (Self::Bishop, Side::Second) => "♝",
-            (Self::Gold, Side::First) => "★",
-            (Self::Gold, Side::Second) => "☆",
-            (Self::Silver, Side::First) => "◆",
-            (Self::Silver, Side::Second) => "◇",
-            (Self::Knight, Side::First) => "♘",
-            (Self::Knight, Side::Second) => "♞",
-            (Self::Lance, Side::First) => "▲",
-            (Self::Lance, Side::Second) => "▼",
-            (Self::Pawn, Side::First) => "♙",
-            (Self::Pawn, Side::Second) => "♟",
-            (Self::Dragon, Side::First) => "♕",
-            (Self::Dragon, Side::Second) => "♛",
-            (Self::Horse, Side::First) => "✦",
-            (Self::Horse, Side::Second) => "✧",
-            (Self::PromotedSilver, _) => "◈",
-            (Self::PromotedKnight, _) => "⊕",
-            (Self::PromotedLance, Side::First) => "⇑",
-            (Self::PromotedLance, Side::Second) => "⇓",
-            (Self::Tokin, _) => "✚",
+    pub const fn unicode_glyph(self, _side: Side) -> &'static str {
+        match self {
+            Self::King => "K",
+            Self::Rook => "R",
+            Self::Bishop => "B",
+            Self::Gold => "G",
+            Self::Silver => "S",
+            Self::Knight => "N",
+            Self::Lance => "L",
+            Self::Pawn => "P",
+            Self::Dragon => "D",
+            Self::Horse => "H",
+            Self::PromotedSilver => "s",
+            Self::PromotedKnight => "n",
+            Self::PromotedLance => "l",
+            Self::Tokin => "T",
         }
     }
 
@@ -335,6 +325,16 @@ impl Piece for ShogiPiece {
     }
 
     #[inline]
+    fn sprite(&self) -> Option<SpriteMask> {
+        Some(shogi_sprite(self.kind))
+    }
+
+    #[inline]
+    fn sprite_masks(&self) -> &'static [SpriteMask] {
+        shogi_sprite_masks(self.kind)
+    }
+
+    #[inline]
     fn name(&self) -> &'static str {
         self.kind.name()
     }
@@ -347,5 +347,15 @@ impl Piece for ShogiPiece {
     #[inline]
     fn material_value(&self) -> u16 {
         self.kind.material_value()
+    }
+
+    #[inline]
+    fn is_directional(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn symbol_badge(&self) -> &'static str {
+        self.kind.notation_prefix()
     }
 }

@@ -171,4 +171,14 @@ impl crate::core::Board for super::board::ShogiBoard {
         out.push_char(bytes[1] as char);
         out
     }
+
+    #[inline]
+    fn has_checkerboard(&self) -> bool {
+        false
+    }
+
+    #[inline]
+    fn is_grid_marker(&self, row_edge: u8, col_edge: u8) -> bool {
+        matches!((row_edge, col_edge), (3, 3) | (3, 6) | (6, 3) | (6, 6))
+    }
 }
