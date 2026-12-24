@@ -1,12 +1,12 @@
 //! Thin composition root wiring Chess, Shogi, and Go into a polymorphic `SessionFactory`.
 
-use crate::chess::{ChessGame, CHESS_DESCRIPTOR};
+use crate::chess::{parse_uci, ChessGame, CHESS_DESCRIPTOR};
 use crate::core::{
-    GameDescriptor, GameMode, HumanPlayer, MatchSession, Player, SearchLimits, Side,
+    Game, GameDescriptor, GameMode, HumanPlayer, MatchSession, Player, SearchLimits, Side,
 };
 use crate::engine::ChessAgent;
-use crate::go::{GoAgent, GoGame, GoSize, GO_DESCRIPTOR};
-use crate::shogi::{ShogiAgent, ShogiGame, SHOGI_DESCRIPTOR};
+use crate::go::{parse_go_action, GoAgent, GoGame, GoSize, GO_DESCRIPTOR};
+use crate::shogi::{parse_usi, ShogiAgent, ShogiGame, SHOGI_DESCRIPTOR};
 use crate::tui::{MatchSpec, SessionFactory};
 
 /// Registered playable games exposed in the multi-game catalog and CLI.
@@ -59,6 +59,8 @@ pub struct MultiGameFactory {
     pub chess_fen: Option<String>,
     /// Optional validated Shogi SFEN applied when launching Shogi.
     pub shogi_sfen: Option<String>,
+    /// Optional validated opening/midgame moves replayed on newly created sessions.
+    pub initial_moves: Vec<String>,
     /// Engine search limits shared across Chess, Shogi, and Go agents.
     pub limits: SearchLimits,
     /// Fixed transposition table size in MiB.
@@ -75,6 +77,7 @@ impl MultiGameFactory {
         Self {
             chess_fen: None,
             shogi_sfen: None,
+            initial_moves: Vec::new(),
             limits: limits.clamped(),
             tt_mib,
             default_game: GameKind::Chess,
@@ -83,10 +86,15 @@ impl MultiGameFactory {
     }
 
     fn build_chess(&self, mode: GameMode) -> MatchSession {
-        let game = match &self.chess_fen {
+        let mut game = match &self.chess_fen {
             Some(f) => ChessGame::from_fen(f).expect("validated Chess FEN"),
             None => ChessGame::new(),
         };
+        for mv in &self.initial_moves {
+            if let Some(action) = parse_uci(mv) {
+                let _ = game.apply_action(action);
+            }
+        }
         let (p1, p2) = build_players(mode, "White", "Black", |name, side| {
             Box::new(ChessAgent::new(name, side, self.limits, self.tt_mib))
         });
@@ -94,10 +102,15 @@ impl MultiGameFactory {
     }
 
     fn build_shogi(&self, mode: GameMode) -> MatchSession {
-        let game = match &self.shogi_sfen {
+        let mut game = match &self.shogi_sfen {
             Some(s) => ShogiGame::from_sfen(s).expect("validated Shogi SFEN"),
             None => ShogiGame::new(),
         };
+        for mv in &self.initial_moves {
+            if let Some(action) = parse_usi(mv, game.board_ref()) {
+                let _ = game.apply_action(action);
+            }
+        }
         let (p1, p2) = build_players(mode, "Sente", "Gote", |name, side| {
             Box::new(ShogiAgent::new(name, side, self.limits, self.tt_mib))
         });
@@ -106,7 +119,12 @@ impl MultiGameFactory {
 
     fn build_go(&self, board_size: u8, mode: GameMode) -> MatchSession {
         let size = GoSize::from_dim(board_size).unwrap_or(self.default_go_size);
-        let game = GoGame::with_size(size);
+        let mut game = GoGame::with_size(size);
+        for mv in &self.initial_moves {
+            if let Some(action) = parse_go_action(mv, size) {
+                let _ = game.apply_action(action);
+            }
+        }
         let (p1, p2) = build_players(mode, "Black", "White", |name, side| {
             Box::new(GoAgent::new(name, side, self.limits, self.tt_mib))
         });

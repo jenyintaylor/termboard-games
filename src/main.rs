@@ -47,6 +47,7 @@ fn main() {
         GameKind::Shogi => factory.shogi_sfen = opts.fen.clone(),
         GameKind::Go => {}
     }
+    factory.initial_moves = opts.moves.clone();
 
     let config = TuiConfig {
         mode: opts.mode,

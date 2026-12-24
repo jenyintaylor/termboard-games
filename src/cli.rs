@@ -1,11 +1,11 @@
 //! Fail-closed CLI flag parser, validator, and help text for multi-game `termchess`.
 
-use crate::chess::ChessGame;
-use crate::core::{GameMode, SearchLimits, Side};
+use crate::chess::{parse_uci, ChessGame};
+use crate::core::{Game, GameMode, SearchLimits, Side};
 use crate::engine::DEFAULT_TT_MIB;
 use crate::factory::GameKind;
-use crate::go::GoSize;
-use crate::shogi::ShogiGame;
+use crate::go::{parse_go_action, GoGame, GoSize};
+use crate::shogi::{parse_usi, ShogiGame};
 use crate::tui::{GlyphMode, StartConfig, StartScreen, MAX_SURFACE_COLS, MAX_SURFACE_ROWS};
 
 /// Parsed and validated CLI startup options.
@@ -27,6 +27,8 @@ pub struct CliOptions {
     pub tt_mib: usize,
     /// Optional custom Chess FEN or Shogi SFEN position string.
     pub fen: Option<String>,
+    /// Optional validated opening/midgame move sequence replayed at match start.
+    pub moves: Vec<String>,
     /// Glyph rendering mode.
     pub glyphs: GlyphMode,
     /// Flip board orientation.
@@ -64,6 +66,7 @@ impl Default for CliOptions {
             limits: SearchLimits::default(),
             tt_mib: DEFAULT_TT_MIB,
             fen: None,
+            moves: Vec::new(),
             glyphs: GlyphMode::Nerd,
             flipped: false,
             eve_delay_ms: 350,
@@ -92,6 +95,7 @@ impl CliOptions {
             || self.board_size.is_some()
             || self.mode_explicit
             || self.fen.is_some()
+            || !self.moves.is_empty()
             || self.once
         {
             StartScreen::Match
@@ -181,6 +185,18 @@ pub fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<CliOptions,
             "--fen" | "--sfen" => {
                 opts.fen = Some(next_val(&mut args, &arg)?);
             }
+            "--moves" => {
+                let raw = next_val(&mut args, "--moves")?;
+                let parsed: Vec<String> = raw
+                    .split(|c: char| c == ',' || c.is_whitespace())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                if parsed.is_empty() {
+                    return Err("invalid --moves: expected at least one move token".to_string());
+                }
+                opts.moves = parsed;
+            }
             "--width" => {
                 let val = next_val(&mut args, "--width")?;
                 let w: u16 = val
@@ -230,6 +246,9 @@ pub fn parse_args<I: IntoIterator<Item = String>>(iter: I) -> Result<CliOptions,
     if let Some(ref pos) = opts.fen {
         validate_position(opts.game, pos)?;
     }
+    if !opts.moves.is_empty() {
+        validate_moves(opts.game, opts.board_size, opts.fen.as_deref(), &opts.moves)?;
+    }
 
     Ok(opts)
 }
@@ -263,6 +282,51 @@ fn validate_position(game: GameKind, pos: &str) -> Result<(), String> {
     }
 }
 
+fn validate_moves(
+    game: GameKind,
+    board_size: Option<u8>,
+    fen: Option<&str>,
+    moves: &[String],
+) -> Result<(), String> {
+    match game {
+        GameKind::Chess => {
+            let mut g = match fen {
+                Some(f) => ChessGame::from_fen(f).map_err(|e| format!("invalid --fen: {e}"))?,
+                None => ChessGame::new(),
+            };
+            for mv in moves {
+                let act =
+                    parse_uci(mv).ok_or_else(|| format!("invalid --moves UCI token `{mv}`"))?;
+                g.apply_action(act)
+                    .map_err(|e| format!("illegal --moves `{mv}` ({e})"))?;
+            }
+        }
+        GameKind::Shogi => {
+            let mut g = match fen {
+                Some(s) => ShogiGame::from_sfen(s).map_err(|e| format!("invalid --sfen: {e}"))?,
+                None => ShogiGame::new(),
+            };
+            for mv in moves {
+                let act = parse_usi(mv, g.board_ref())
+                    .ok_or_else(|| format!("invalid --moves USI token `{mv}`"))?;
+                g.apply_action(act)
+                    .map_err(|e| format!("illegal --moves `{mv}` ({e})"))?;
+            }
+        }
+        GameKind::Go => {
+            let size = board_size.and_then(GoSize::from_dim).unwrap_or_default();
+            let mut g = GoGame::with_size(size);
+            for mv in moves {
+                let act = parse_go_action(mv, size)
+                    .ok_or_else(|| format!("invalid --moves Go token `{mv}`"))?;
+                g.apply_action(act)
+                    .map_err(|e| format!("illegal --moves `{mv}` ({e})"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn next_val<I: Iterator<Item = String>>(args: &mut I, flag: &str) -> Result<String, String> {
     args.next()
         .ok_or_else(|| format!("missing value for `{flag}`"))
@@ -290,6 +354,7 @@ OPTIONS:
   --tt-mb <1..64>        Fixed transposition table size in MiB (default: {})
   --eve-delay-ms <ms>    Delay between EvE engine moves in ms (default: 350)
   --fen <FEN|SFEN>       Start from a validated Chess FEN or Shogi SFEN
+  --moves <m1,m2,...>    Replay validated UCI/USI/Go moves at match start
   --nerd | --unicode | --ascii
                          Piece glyphs: Nerd Font (default), Unicode, or ASCII
   --flip                 Flip board orientation
