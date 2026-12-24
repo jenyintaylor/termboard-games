@@ -72,6 +72,10 @@ pub struct PieceView {
     pub promoted: bool,
     /// Standard material point value for UI telemetry (`0` if unvalued).
     pub value: u16,
+    /// True when the piece visually points toward the opponent (e.g., Shogi koma).
+    pub directional: bool,
+    /// Optional 1-2 character carved identity badge rendered inside or alongside sprites.
+    pub badge: &'static str,
 }
 
 impl PieceView {
@@ -136,6 +140,18 @@ pub trait Piece: Copy + Eq + Send + Sync + 'static {
         0
     }
 
+    /// Returns true if this piece points toward the opponent and should mirror by side/flip.
+    #[inline]
+    fn is_directional(&self) -> bool {
+        false
+    }
+
+    /// Returns an optional 1-2 character identity badge rendered inside or alongside sprites.
+    #[inline]
+    fn symbol_badge(&self) -> &'static str {
+        ""
+    }
+
     /// Builds a stack-allocated `PieceView` without heap allocation.
     #[inline]
     fn to_view(&self) -> PieceView {
@@ -150,6 +166,8 @@ pub trait Piece: Copy + Eq + Send + Sync + 'static {
             name: self.name(),
             promoted: self.is_promoted(),
             value: self.material_value(),
+            directional: self.is_directional(),
+            badge: self.symbol_badge(),
         }
     }
 }

@@ -71,6 +71,18 @@ pub trait Board: Send {
     fn is_star_point(&self, _coord: Coord) -> bool {
         false
     }
+
+    /// Returns true when cell boards should alternate dark-square shading (e.g., Chess).
+    #[inline]
+    fn has_checkerboard(&self) -> bool {
+        true
+    }
+
+    /// Returns true when an interior cell-grid junction `(row_edge, col_edge)` marks a zone corner.
+    #[inline]
+    fn is_grid_marker(&self, _row_edge: u8, _col_edge: u8) -> bool {
+        false
+    }
 }
 
 /// Reusable, stack-backed fixed-capacity board storage for grid games.
