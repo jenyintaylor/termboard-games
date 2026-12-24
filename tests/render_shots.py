@@ -295,6 +295,13 @@ def capture_pty_interaction(args: list[str], keys: bytes, cols: int, rows: int, 
     os.close(slave)
 
 
+SHOGI_SFEN = "lnsgk2nl/1r4gs1/p1ppp2pp/1p4p2/7P1/2P6/PP1PP+b2P/1+R5S1/LNSGK1GNL b BP2p 15"
+CHESS_CHECK_FEN = "rnbqkbnr/ppp2ppp/3p4/1B2p3/4P3/8/PPPP1PPP/RNBQK1NR b KQkq - 1 3"
+GO_9X9_MID = "C3,G7,C7,G3,E5,D5,D6,E6,E4,F5,D4,A1,B1,H8,A2"
+GO_13X13_MID = "D4,K10,D10,K4,G7,G6,F7,H7,G8,J7,F6,A1,B1,C7,A2"
+GO_19X19_MID = "D4,Q16,D16,Q4,K10,Q10,D10,K4,K16,F14,O6,A1,B1,R14,A2"
+
+
 def main() -> int:
     """Generate visual verification screenshots across games, menus, instructions, and viewports."""
     once_only = "--once-only" in sys.argv[1:]
@@ -303,138 +310,54 @@ def main() -> int:
         if old_path.exists():
             old_path.unlink()
 
-    capture_once(["--mode", "hvh"], 160, 50, OUT_DIR / "00_hvh_xxl_160x50.png")
-    capture_once(["--mode", "hvh"], 130, 42, OUT_DIR / "01_hvh_xl_130x42.png")
-    capture_once(["--mode", "hvh"], 100, 32, OUT_DIR / "02_hvh_start_100x32.png")
-    capture_once(
-        [
-            "--mode",
-            "eve",
-            "--fen",
-            "rnbqkbnr/ppp2ppp/3p4/1B2p3/4P3/8/PPPP1PPP/RNBQK1NR b KQkq - 1 3",
-        ],
-        80,
-        24,
-        OUT_DIR / "04_eve_check_80x24.png",
-    )
-    capture_once(["--mode", "hvh"], 44, 14, OUT_DIR / "05_small_viewport_44x14.png", check_bg=False)
-    capture_once(["--mode", "hvh"], 30, 21, OUT_DIR / "07_min_viewport_30x21.png")
-    capture_once(["--mode", "hvh"], 24, 12, OUT_DIR / "10_too_small_24x12.png", check_bg=False)
-
-    capture_once(["--menu"], 100, 32, OUT_DIR / "11_main_menu_100x32.png", check_bg=False)
-    capture_once(
-        ["--menu", "--game", "go", "--board-size", "13"],
-        100,
-        32,
-        OUT_DIR / "12_main_menu_go_100x32.png",
-        check_bg=False,
-    )
-    capture_once(
-        ["--instructions", "--game", "chess"],
-        100,
-        32,
-        OUT_DIR / "13_instructions_chess_100x32.png",
-        check_bg=False,
-    )
-    capture_once(
-        ["--instructions", "--game", "shogi"],
-        100,
-        32,
-        OUT_DIR / "14_instructions_shogi_100x32.png",
-        check_bg=False,
-    )
-    capture_once(
-        ["--instructions", "--game", "go"],
-        100,
-        32,
-        OUT_DIR / "15_instructions_go_100x32.png",
-        check_bg=False,
-    )
-    capture_once(
-        ["--game", "shogi", "--mode", "hvh"],
-        100,
-        32,
-        OUT_DIR / "16_shogi_start_100x32.png",
-    )
-    capture_once(
-        [
-            "--game",
-            "shogi",
-            "--mode",
-            "hvh",
-            "--fen",
-            "lnsgk2nl/1r4gs1/p1ppp2pp/1p4p2/7P1/2P6/PP1PP+b2P/1+R5S1/LNSGK1GNL b BP2p 15",
-        ],
-        100,
-        32,
-        OUT_DIR / "17_shogi_midgame_hand_100x32.png",
-    )
-    capture_once(
-        ["--game", "go", "--board-size", "9", "--mode", "hvh"],
-        100,
-        32,
-        OUT_DIR / "18_go_9x9_100x32.png",
-        check_bg=False,
-    )
-    capture_once(
-        ["--game", "go", "--board-size", "13", "--mode", "hvh"],
-        100,
-        32,
-        OUT_DIR / "19_go_13x13_100x32.png",
-        check_bg=False,
-    )
+    shogi_mid = ["--game", "shogi", "--mode", "hvh", "--fen", SHOGI_SFEN]
+    go9_mid = ["--game", "go", "--board-size", "9", "--mode", "hvh", "--moves", GO_9X9_MID]
+    go13_mid = ["--game", "go", "--board-size", "13", "--mode", "hvh", "--moves", GO_13X13_MID]
+    go19_mid = ["--game", "go", "--board-size", "19", "--mode", "hvh", "--moves", GO_19X19_MID]
+    once_shots: list[tuple[str, int, int, list[str], bool]] = [
+        ("00_hvh_xxl_160x50.png", 160, 50, ["--mode", "hvh"], True),
+        ("01_hvh_xl_130x42.png", 130, 42, ["--mode", "hvh"], True),
+        ("02_hvh_start_100x32.png", 100, 32, ["--mode", "hvh"], True),
+        ("04_eve_check_80x24.png", 80, 24, ["--mode", "eve", "--fen", CHESS_CHECK_FEN], True),
+        ("05_small_viewport_44x14.png", 44, 14, ["--mode", "hvh"], False),
+        ("07_min_viewport_30x21.png", 30, 21, ["--mode", "hvh"], True),
+        ("10_too_small_24x12.png", 24, 12, ["--mode", "hvh"], False),
+        ("11_main_menu_100x32.png", 100, 32, ["--menu"], False),
+        ("12_main_menu_go_100x32.png", 100, 32, ["--menu", "--game", "go", "--board-size", "13"], False),
+        ("13_instructions_chess_100x32.png", 100, 32, ["--instructions", "--game", "chess"], False),
+        ("14_instructions_shogi_100x32.png", 100, 32, ["--instructions", "--game", "shogi"], False),
+        ("15_instructions_go_100x32.png", 100, 32, ["--instructions", "--game", "go"], False),
+        ("16_shogi_start_100x32.png", 100, 32, ["--game", "shogi", "--mode", "hvh"], False),
+        ("17_shogi_midgame_hand_100x32.png", 100, 32, [*shogi_mid, "--moves", "B*5e"], False),
+        ("18_go_9x9_100x32.png", 100, 32, go9_mid, False),
+        ("19_go_13x13_100x32.png", 100, 32, go13_mid, False),
+        ("22_shogi_midgame_160x50.png", 160, 50, shogi_mid, False),
+        ("23_shogi_midgame_130x42.png", 130, 42, shogi_mid, False),
+        ("24_shogi_midgame_flipped_130x42.png", 130, 42, [*shogi_mid, "--flip"], False),
+        ("25_shogi_midgame_80x24.png", 80, 24, shogi_mid, False),
+        ("26_go_9x9_160x50.png", 160, 50, go9_mid, False),
+        ("27_go_9x9_130x42.png", 130, 42, go9_mid, False),
+        ("28_go_9x9_80x24.png", 80, 24, go9_mid, False),
+        ("29_go_13x13_160x50.png", 160, 50, go13_mid, False),
+        ("30_go_19x19_160x50.png", 160, 50, go19_mid, False),
+        ("31_go_19x19_100x32.png", 100, 32, go19_mid, False),
+        ("32_go_19x19_80x24.png", 80, 24, go19_mid, False),
+    ]
+    for filename, cols, rows, args, check_bg in once_shots:
+        capture_once(args, cols, rows, OUT_DIR / filename, check_bg=check_bg)
 
     if not once_only:
-        capture_pty_interaction(
-            ["--mode", "hvh"],
-            b" ",
-            100,
-            32,
-            OUT_DIR / "03_hvh_selected_pty_100x32.png",
-        )
-        capture_pty_interaction(
-            ["--mode", "evh", "--side", "white", "--depth", "4", "--time-ms", "120", "--tt-mb", "2"],
-            b" k ",
-            100,
-            32,
-            OUT_DIR / "06_evh_live_moves_100x32.png",
-        )
-        capture_pty_interaction(
-            ["--mode", "evh", "--side", "white", "--depth", "4", "--time-ms", "120", "--tt-mb", "2"],
-            b" k LKKK ",
-            100,
-            32,
-            OUT_DIR / "08_panel_expanded_100x32.png",
-        )
-        capture_pty_interaction(
-            ["--mode", "hvh"],
-            b"?",
-            100,
-            32,
-            OUT_DIR / "09_help_modal_100x32.png",
-        )
-        capture_pty_interaction(
-            ["--game", "go", "--board-size", "9", "--mode", "hvh"],
-            b"  h j ",
-            100,
-            32,
-            OUT_DIR / "20_go_9x9_live_pty_100x32.png",
-            check_bg=False,
-        )
-        capture_pty_interaction(
-            [
-                "--game",
-                "shogi",
-                "--mode",
-                "hvh",
-                "--fen",
-                "lnsgk2nl/1r4gs1/p1ppp2pp/1p4p2/7P1/2P6/PP1PP+b2P/1+R5S1/LNSGK1GNL b BP2p 15",
-            ],
-            b"d",
-            100,
-            32,
-            OUT_DIR / "21_shogi_drop_modal_pty_100x32.png",
-        )
+        evh = ["--mode", "evh", "--side", "white", "--depth", "4", "--time-ms", "120", "--tt-mb", "2"]
+        pty_shots: list[tuple[str, int, int, list[str], bytes, bool]] = [
+            ("03_hvh_selected_pty_100x32.png", 100, 32, ["--mode", "hvh"], b" ", True),
+            ("06_evh_live_moves_100x32.png", 100, 32, evh, b" k ", True),
+            ("08_panel_expanded_100x32.png", 100, 32, evh, b" k LKKK ", True),
+            ("09_help_modal_100x32.png", 100, 32, ["--mode", "hvh"], b"?", True),
+            ("20_go_9x9_live_pty_100x32.png", 100, 32, ["--game", "go", "--board-size", "9", "--mode", "hvh"], b"  h j ", False),
+            ("21_shogi_drop_modal_pty_100x32.png", 100, 32, shogi_mid, b"d", False),
+        ]
+        for filename, cols, rows, args, keys, check_bg in pty_shots:
+            capture_pty_interaction(args, keys, cols, rows, OUT_DIR / filename, check_bg=check_bg)
 
     for p in sorted(OUT_DIR.glob("*.png")):
         print(f"SHOT: {p} ({p.stat().st_size} bytes)")

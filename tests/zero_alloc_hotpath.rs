@@ -386,4 +386,57 @@ fn assert_multigame_tui_hotpaths_perform_zero_heap_allocations() {
         0,
         "expected zero steady-state allocations in Go 13x13 TUI placement, pass, and telemetry"
     );
+
+    let mut shogi_xl = TuiApp::new_with_start(
+        {
+            let mut f = MultiGameFactory::new(SearchLimits::default(), 1);
+            f.shogi_sfen = Some(
+                "lnsgk2nl/1r4gs1/p1ppp2pp/1p4p2/7P1/2P6/PP1PP+b2P/1+R5S1/LNSGK1GNL b BP2p 15"
+                    .into(),
+            );
+            f
+        },
+        base_cfg,
+        StartConfig {
+            screen: StartScreen::Match,
+            game_index: GameKind::Shogi.index(),
+            board_size: 0,
+        },
+        160,
+        50,
+    );
+    let _ = shogi_xl.render_diff_frame(160, 50);
+    let mut go_xl = TuiApp::new_with_start(
+        MultiGameFactory::new(SearchLimits::default(), 1),
+        base_cfg,
+        StartConfig {
+            screen: StartScreen::Match,
+            game_index: GameKind::Go.index(),
+            board_size: 9,
+        },
+        160,
+        50,
+    );
+    let _ = go_xl.render_diff_frame(160, 50);
+
+    let xl_before = ALLOC_COUNT.load(Ordering::SeqCst);
+    for key in [KeyEvent::Up, KeyEvent::FlipBoard, KeyEvent::FlipBoard] {
+        assert!(shogi_xl.handle_key(key));
+        let _ = shogi_xl.render_diff_frame(160, 50);
+    }
+    for key in [
+        KeyEvent::SelectConfirm,
+        KeyEvent::Right,
+        KeyEvent::SelectConfirm,
+        KeyEvent::Left,
+    ] {
+        assert!(go_xl.handle_key(key));
+        let _ = go_xl.render_diff_frame(160, 50);
+    }
+    let xl_after = ALLOC_COUNT.load(Ordering::SeqCst);
+    assert_eq!(
+        xl_after - xl_before,
+        0,
+        "expected zero steady-state allocations in 160x50 Shogi & Go quadrant sprite rendering"
+    );
 }

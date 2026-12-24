@@ -284,6 +284,10 @@ fn cli_flag_parsing_is_fail_closed_and_preserves_bare_vs_direct_launch() {
         &["--game", "shogi", "--board-size", "9"][..],
         &["--board-size", "13"][..],
         &["--game", "go", "--fen", "invalid"][..],
+        &["--game", "go", "--moves", ""][..],
+        &["--game", "go", "--moves", "Z99"][..],
+        &["--game", "go", "--moves", "C3,C3"][..],
+        &["--game", "shogi", "--moves", "invalid"][..],
         &["--menu", "--instructions"][..],
     ] {
         assert!(
@@ -292,4 +296,13 @@ fn cli_flag_parsing_is_fail_closed_and_preserves_bare_vs_direct_launch() {
             bad
         );
     }
+
+    let go_mv = parse_args(
+        ["--game", "go", "--board-size", "9", "--moves", "C3,G7,E5"]
+            .into_iter()
+            .map(String::from),
+    )
+    .unwrap();
+    assert_eq!(go_mv.moves, vec!["C3", "G7", "E5"]);
+    assert_eq!(go_mv.start_config().screen, StartScreen::Match);
 }

@@ -175,7 +175,8 @@ fn go_intersection_board_captures_and_double_pass_tromp_taylor_scoring() {
     assert!(initial.contains('┐'));
     assert!(initial.contains('└'));
     assert!(initial.contains('┘'));
-    assert!(initial.contains('╋'));
+    assert!(initial.contains('•'));
+    assert!(!initial.contains('╋'));
     assert!(initial.contains("PRISONERS"));
     assert!(initial.contains("Komi:6.5"));
 
@@ -277,4 +278,99 @@ fn nine_by_nine_boards_render_all_four_stats_rows_at_100x32() {
     assert!(go9_frame.contains("Cap B:0 W:0"));
     assert!(go9_frame.contains("Ply: 0"));
     assert!(go9_frame.contains("Engine: idle"));
+}
+
+#[test]
+fn shogi_uniform_board_scaling_and_directional_legibility_across_viewports() {
+    let l160 = compute_layout_for(160, 50, 9, 9, false).expect("160x50 fits");
+    let l130 = compute_layout_for(130, 42, 9, 9, false).expect("130x42 fits");
+    let l100 = compute_layout_for(100, 32, 9, 9, false).expect("100x32 fits");
+    let l80 = compute_layout_for(80, 24, 9, 9, false).expect("80x24 fits");
+    assert_eq!((l160.cell_h, l160.has_panel()), (4, true));
+    assert_eq!((l130.cell_h, l130.has_panel()), (3, true));
+    assert_eq!((l100.cell_h, l100.has_panel()), (2, true));
+    assert_eq!(l80.cell_h, 1);
+
+    let sfen = "lnsgk2nl/1r4gs1/p1ppp2pp/1p4p2/7P1/2P6/PP1PP+b2P/1+R5S1/LNSGK1GNL b BP2p 15";
+    let mut app = new_game_app(GameKind::Shogi, 0, Some(sfen));
+    assert!(!app.session().game().board().has_checkerboard());
+
+    for &(w, h) in &[(160u16, 50u16), (130, 42), (100, 32), (80, 24)] {
+        let raw = String::from_utf8(app.render_snapshot(w, h).to_vec()).expect("utf8");
+        assert!(
+            !raw.contains("48;5;236"),
+            "Shogi must not render Chess checkerboard dark bg at {w}x{h}"
+        );
+        let plain = strip_ansi(&raw);
+        for dingbat in ['★', '☆', '◆', '◇', '✧', '✦', '♕', '♛', '◈', '⊕', '✚']
+        {
+            assert!(
+                !plain.contains(dingbat),
+                "unexpected dingbat {dingbat:?} in Shogi at {w}x{h}"
+            );
+        }
+        assert!(plain.contains("+R") && plain.contains("+B"));
+        assert!(plain.contains('•'));
+    }
+
+    let compact = snap_text(&mut app, 80, 24);
+    assert!(compact.contains("▲K") && compact.contains("▼K"));
+    assert!(compact.contains("▲+R") && compact.contains("▼+B"));
+}
+
+#[test]
+fn go_uncapped_scaling_solid_stones_and_decoupled_cursor_last_move() {
+    let g9_160 = compute_layout_for(160, 50, 9, 9, true).expect("9x9 160x50");
+    let g9_130 = compute_layout_for(130, 42, 9, 9, true).expect("9x9 130x42");
+    let g9_100 = compute_layout_for(100, 32, 9, 9, true).expect("9x9 100x32");
+    let g9_80 = compute_layout_for(80, 24, 9, 9, true).expect("9x9 80x24");
+    assert_eq!(
+        (g9_160.cell_w, g9_160.cell_h, g9_160.has_panel()),
+        (10, 5, true)
+    );
+    assert_eq!(
+        (g9_130.cell_w, g9_130.cell_h, g9_130.has_panel()),
+        (8, 4, true)
+    );
+    assert_eq!(
+        (g9_100.cell_w, g9_100.cell_h, g9_100.has_panel()),
+        (6, 3, true)
+    );
+    assert_eq!(
+        (g9_80.cell_w, g9_80.cell_h, g9_80.has_panel()),
+        (4, 2, true)
+    );
+
+    let g13_160 = compute_layout_for(160, 50, 13, 13, true).expect("13x13 160x50");
+    let g13_100 = compute_layout_for(100, 32, 13, 13, true).expect("13x13 100x32");
+    let g19_160 = compute_layout_for(160, 50, 19, 19, true).expect("19x19 160x50");
+    let g19_100 = compute_layout_for(100, 32, 19, 19, true).expect("19x19 100x32");
+    let g19_80 = compute_layout_for(80, 24, 19, 19, true).expect("19x19 80x24");
+    assert_eq!((g13_160.cell_w, g13_160.cell_h), (6, 3));
+    assert_eq!((g13_100.cell_w, g13_100.cell_h), (4, 2));
+    assert_eq!((g19_160.cell_w, g19_160.cell_h), (4, 2));
+    assert_eq!((g19_100.cell_w, g19_100.cell_h), (3, 1));
+    assert_eq!((g19_80.cell_w, g19_80.cell_h), (2, 1));
+
+    let mut app9 = new_game_app(GameKind::Go, 9, None);
+    assert!(app9.handle_key(KeyEvent::SelectConfirm));
+    for &(w, h) in &[(160u16, 50u16), (130, 42), (100, 32), (80, 24)] {
+        let frame = snap_text(&mut app9, w, h);
+        assert!(frame.contains('['), "cursor bracket missing at {w}x{h}");
+        assert!(frame.contains(']'), "cursor bracket missing at {w}x{h}");
+        assert!(
+            frame.contains('◉'),
+            "last-move marker erased by cursor at {w}x{h}"
+        );
+    }
+
+    let mut app19 = new_game_app(GameKind::Go, 19, None);
+    assert!(app19.handle_key(KeyEvent::SelectConfirm));
+    assert!(app19.handle_key(KeyEvent::Right));
+    assert!(app19.handle_key(KeyEvent::SelectConfirm));
+    let compact19 = snap_text(&mut app19, 100, 32);
+    assert!(compact19.contains('●'));
+    assert!(compact19.contains('◉'));
+    assert!(!compact19.contains('○'));
+    assert!(!compact19.contains('╋'));
 }
