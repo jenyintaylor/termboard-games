@@ -6,6 +6,7 @@ use std::fmt;
 use super::action::{Action, ActionList, MoveRecord, PromotionChoice, MAX_GAME_ACTIONS};
 use super::board::Board;
 use super::coord::Coord;
+use super::meta::{GameInstructions, GameTelemetry};
 use super::piece::Side;
 
 /// Reason a match ended decisively for one side.
@@ -184,4 +185,46 @@ pub trait Game: Send {
 
     /// Exposes `Any` for safe typed access inside game-specific engines.
     fn as_any(&self) -> &dyn Any;
+
+    /// Returns this game's static instructions page for the in-app viewer.
+    #[inline]
+    fn instructions(&self) -> Option<&'static GameInstructions> {
+        None
+    }
+
+    /// Returns optional custom score/territory/prisoner telemetry (e.g. Go Tromp-Taylor).
+    #[inline]
+    fn telemetry(&self) -> Option<GameTelemetry> {
+        None
+    }
+
+    /// Returns true if players can interactively drop reserve pieces onto the board (Shogi).
+    #[inline]
+    fn supports_drops(&self) -> bool {
+        false
+    }
+
+    /// Writes all strictly legal `Action::Drop` actions for `piece_kind` into `out`.
+    #[inline]
+    fn legal_drops_for(&self, _piece_kind: u8, out: &mut ActionList<MAX_GAME_ACTIONS>) {
+        out.clear();
+    }
+
+    /// Returns true if passing a turn (`Action::Pass`) is a first-class interactive action (Go).
+    #[inline]
+    fn supports_pass(&self) -> bool {
+        false
+    }
+
+    /// Returns true when the side panel should display live `reserve_slots` instead of capture logs.
+    #[inline]
+    fn uses_reserve_panel(&self) -> bool {
+        false
+    }
+
+    /// Returns the uppercase right-panel title for captures / hand / prisoners.
+    #[inline]
+    fn reserve_section_title(&self) -> &'static str {
+        "CAPTURED"
+    }
 }

@@ -1,5 +1,8 @@
 //! Polymorphic board contract and reusable stack-allocated `GridBoard`.
 
+use std::fmt::Write as _;
+
+use super::action::InlineText;
 use super::coord::{BoardGeometry, Coord};
 use super::piece::{Piece, PieceView, Side};
 
@@ -34,6 +37,40 @@ pub trait Board: Send {
 
     /// Returns the incremental or computed position hash for repetition and caching.
     fn zobrist_hash(&self) -> u64;
+
+    /// Formats the column axis label for `col` (default: algebraic `a`..`z`).
+    #[inline]
+    fn col_label(&self, col: u8) -> InlineText<4> {
+        let mut out = InlineText::<4>::new();
+        out.push_char((b'a' + (col % 26)) as char);
+        out
+    }
+
+    /// Formats the row axis label for `row` (default: bottom-up `1`..`rows`).
+    #[inline]
+    fn row_label(&self, row: u8) -> InlineText<4> {
+        let mut out = InlineText::<4>::new();
+        let rank = self.geometry().rows.saturating_sub(row);
+        let _ = write!(out, "{}", rank);
+        out
+    }
+
+    /// Formats `coord` in this board's canonical human notation without allocating.
+    #[inline]
+    fn format_coord(&self, coord: Coord) -> InlineText<8> {
+        let mut out = InlineText::<8>::new();
+        let col = self.col_label(coord.col);
+        let row = self.row_label(coord.row);
+        out.push_str(col.as_str());
+        out.push_str(row.as_str());
+        out
+    }
+
+    /// Returns true if `coord` is a canonical star point / hoshi marker on this board.
+    #[inline]
+    fn is_star_point(&self, _coord: Coord) -> bool {
+        false
+    }
 }
 
 /// Reusable, stack-backed fixed-capacity board storage for grid games.
