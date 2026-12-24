@@ -2,77 +2,59 @@
 
 ## 1. Design Goal & Domain Extensibility
 
-`termchess` is a pure standard-library Rust terminal board-game framework and Chess implementation designed around four first-class object-oriented domain abstractions:
+`termchess` is a pure standard-library Rust multi-game terminal board-game suite uniting **Chess**, **Shogi**, and **Go** over four first-class object-oriented domain abstractions in `src/core/`:
 
-1. **`Piece`** (`src/core/piece.rs`) — polymorphic piece contract (`side`, `kind_id`, Nerd Font v3 / Unicode / ASCII glyphs, optional `SpriteMask` embedded from `assets/`, display name, `is_promoted`, `material_value`) plus a stack-allocated `Copy` descriptor `PieceView` (including `value: u16`) so generic renderers and inspectors query any game's pieces with zero heap allocation.
-2. **`Board`** (`src/core/board.rs`) — polymorphic spatial grid contract (`BoardGeometry`, `in_bounds`, `piece_at_view`, `reserve_slots`, `zobrist_hash`) backed by a reusable stack-allocated `GridBoard<P, MAX_CELLS>` container.
-3. **`Game`** (`src/core/game.rs`) — polymorphic rules and match-state contract (`title`, `board`, `side_to_move`, `side_label`, `status`, `legal_actions_into`, `legal_targets_from`, `promotion_choices`, `apply_action`, `undo_last`, `export_state`, `clone_game`).
-4. **`Player`** (`src/core/player.rs`) — polymorphic actor contract (`HumanPlayer`, `ChessAgent`, extensible for future MCP agents) orchestrated by `MatchSession` across three first-class modes:
-   - **`HvH`** (Human vs Human)
-   - **`EvH`** (Engine vs Human, human on either side)
-   - **`EvE`** (Engine vs Engine, autonomous play with pause/resume/single-step/cadence controls)
+1. **`Piece`** (`src/core/piece.rs`) — polymorphic piece contract (`side`, `kind_id`, Nerd Font v3 / Unicode / ASCII glyphs, optional `SpriteMask` embedded from `assets/`, display name, `is_promoted`, `material_value`) plus a stack-allocated `Copy` descriptor `PieceView` so generic renderers and panels query any game's pieces with zero heap allocation.
+2. **`Board`** (`src/core/board.rs`) — polymorphic spatial grid contract (`BoardGeometry`, `in_bounds`, `piece_at_view`, `reserve_slots`, `zobrist_hash`, `col_label`, `row_label`, `format_coord`, `is_star_point`) backed by a reusable stack-allocated `GridBoard<P, MAX_CELLS>` container.
+3. **`Game`** (`src/core/game.rs`) — polymorphic rules, metadata, and match-state contract (`title`, `board`, `side_to_move`, `side_label`, `status`, `legal_actions_into`, `legal_targets_from`, `promotion_choices`, `supports_drops`, `legal_drops_for`, `supports_pass`, `uses_reserve_panel`, `reserve_section_title`, `instructions`, `telemetry`, `apply_action`, `undo_last`, `export_state`, `clone_game`).
+4. **`Player`** (`src/core/player.rs`) — polymorphic actor contract (`HumanPlayer`, `ChessAgent`, `ShogiAgent`, `GoAgent`, extensible for future MCP agents) orchestrated by `MatchSession` across `HvH`, `EvH` (human on either side), and `EvE`.
 
-### Future Game Readiness (Shogi & Go)
+### Multi-Game Polymorphic Matrix
 
-Without carrying speculative dead code, every core abstraction supports Chess today and Shogi/Go cleanly tomorrow:
-
-| Capability | Chess (implemented) | Shogi (future) | Go (future) |
+| Capability | Chess (`src/chess/`) | Shogi (`src/shogi/`) | Go (`src/go/`) |
 |---|---|---|---|
-| `BoardGeometry` | `8x8`, `TopologyKind::Cells` | `9x9`, `TopologyKind::Cells` | `9x9`/`13x13`/`19x19`, `TopologyKind::Intersections` |
+| `BoardGeometry` | `8x8`, `Cells` | `9x9`, `Cells` | `9x9`/`13x13`/`19x19`, `Intersections` |
 | `GridBoard<P, N>` | `GridBoard<ChessPiece, 64>` | `GridBoard<ShogiPiece, 81>` | `GridBoard<GoStone, 361>` |
-| `Piece::is_promoted` | Promoted pieces | Promoted Shogi ranks | `false` |
-| `Board::reserve_slots` | Empty slice `&[]` | Captured pieces in hand | Prisoner counts |
-| `Action` | `Move { from, to, promotion }`, `Resign` | `Move`, `Drop { piece_kind, to }`, `Resign` | `Place { at }`, `Pass`, `Resign` |
-| `Game::promotion_choices` | Q/R/B/N on last rank | Optional promote/keep in zone | Empty slice `&[]` |
+| Coordinates | `a`–`h`, `8`–`1` | `9`–`1`, `a`–`i` | `A`–`T` (no `I`), `dim`–`1`, hoshi `╋` |
+| Reserves / Panel | `CAPTURED` history | `IN HAND` live drops (`d`) | `PRISONERS` + live Tromp-Taylor telemetry |
+| Actions | `Move`, `Resign` | `Move`, `Drop`, `Resign` | `Place`, `Pass` (`x`), `Resign` |
+| Promotions | Q/R/B/N modal | Optional/mandatory promote/keep modal | None |
+| Instructions | `CHESS_INSTRUCTIONS` | `SHOGI_INSTRUCTIONS` | `GO_INSTRUCTIONS` |
 
 ## 2. Subsystem Boundaries & Dependency Graph
 
-Dependencies flow strictly downward (acyclic):
+Dependencies flow strictly downward (acyclic, enforced by `tests/hygiene_check.py`):
 
 ```text
-src/main.rs        (CLI parsing, entrypoint, --once / --bench / interactive dispatch)
+src/main.rs, src/cli.rs, src/factory.rs  (thin composition root: CLI validation, MultiGameFactory, GAME_CATALOG)
    │
-   ├──► src/tui/   (POSIX raw terminal, persistent ScreenBuffer diff renderer, Vim cursor UI, async worker)
-   │       └──► depends ONLY on src/core/ traits (&dyn Game, &dyn Board, &dyn Player) + factory hook
+   ├──► src/tui/     (ScreenBuffer, Main Menu, tabbed Instructions, cell/intersection boards, panel, async worker)
+   │       └──► depends ONLY on src/core/ traits + SessionFactory (zero crate::chess|engine|go|shogi imports)
    │
-   ├──► src/engine/ (ChessAgent implementing Player, bounded TT, alpha-beta/PVS/quiescence, tapered eval)
-   │       └──► depends on src/core/ and src/chess/
+   ├──► src/engine/  (ChessAgent over alpha-beta/PVS/quiescence/TT) ──► src/core/ + src/chess/
+   ├──► src/chess/   (ChessPiece, ChessBoard, ChessGame, FEN, SAN, Perft, CHESS_INSTRUCTIONS) ──► src/core/
+   ├──► src/shogi/   (ShogiPiece, ShogiBoard, ShogiGame, SFEN, ShogiAgent, SHOGI_INSTRUCTIONS) ──► src/core/
+   ├──► src/go/      (GoStone, GoBoard, GoGame, Tromp-Taylor scoring, SGF, GoAgent, GO_INSTRUCTIONS) ──► src/core/
    │
-   ├──► src/chess/  (ChessPiece, ChessBoard, ChessGame, Zobrist, movegen, FEN, SAN/UCI, Perft)
-   │       └──► depends on src/core/
-   │
-   └──► src/core/   (Coord, Side, Piece, PieceView, Board, GridBoard, Action, ActionList, Game, Player, MatchSession)
+   └──► src/core/    (Coord, Side, Piece, Board, Action, Game, GameDescriptor, GameInstructions, GameTelemetry, Player)
            └──► zero internal dependencies; Rust std only
 ```
 
-## 3. Coordinate & Board Conventions
+## 3. Multi-Screen Navigation & Terminal Controls
 
-- Canonical coordinates use `Coord { row: u8, col: u8 }` with `(0, 0)` at the top-left of the unflipped board (in Chess: `row = 0` is Rank 8, `row = 7` is Rank 1; `col = 0` is File `a`, `col = 7` is File `h`).
-- Flipping the board (`f`) is strictly a viewport transform inside `src/tui/`; visual cursor movement (`h`/`j`/`k`/`l`) always maps intuitively to visual left/down/up/right on screen.
+- **Startup:** Bare `termchess` opens the centered **Main Menu**; explicit `--game`, `--board-size`, `--mode`, `--fen`, or `--once` launches directly into the match; `--menu` opens Main Menu explicitly; `--instructions` opens the tabbed Instructions viewer on the `--game` tab.
+- **Main Menu (`g`):** `j`/`k`/Arrows move across visible rows (`Game`, contextual `Board` size for Go, `Mode` with game-specific side names, `Start New Match`, contextual `Resume Match`, `Instructions`, `Quit`); `h`/`l`/Left/Right cycle options; `Space`/`Enter` confirms; `u`/`Esc` resumes an active match.
+- **Instructions (`i`):** Tabbed, zero-allocation wrapped document viewer (`h`/`l` or `1`–`3` switches tabs resetting scroll; `j`/`k`/`Space` scrolls clamped to `[0, max_scroll]`; `u`/`Esc`/`i` restores the exact calling screen).
+- **Match controls:** `hjkl`/Arrows move cursor (strictly restricted to deduplicated legal move/drop targets in screen space when selecting or dropping; scroll focused panel); `HJKL` focus board/panel sections; `Space` select/place/confirm/expand; `d` Shogi hand drop picker; `x` Go pass; `u`/`Esc` cancel/collapse/back; `m` mode switcher; `p`/`n`/`[`/`]` EvE controls; `f`/`r`/`?`/`q`/`Ctrl-C`.
 
-## 4. Terminal Controls & Interaction Contract
+## 4. Layout, Shading & Zero-Tofu Invariants
 
-- `h` / `j` / `k` / `l` (and arrow keys): move board cursor; when a piece is selected, move strictly among deduplicated legal target squares in screen space (staying put if no target lies in that direction); when focused in the right panel, `j`/`k`/Up/Down scroll `History` or any expanded section clamped to `[0, max_scroll]`.
-- `H` / `J` / `K` / `L`: switch focus between the board (`H`) and the right-side panel (`L`), and step up/down across `Stats`, `Captured`, `LastEvent`, and `History` (`K`/`J`).
-- `<Space>` (board, no selection): select piece under cursor if owned by active human player and it has at least one legal action; snaps cursor to the first unique legal target square.
-- `<Space>` (board, piece selected): confirm/execute action to the hovered legal target square (opening inline promotion picker `1`/`q`, `2`/`r`, `3`/`b`, `4`/`n`, or `Enter`/`Space` for Queen when promotion is required).
-- `<Space>` (right panel): toggle expanded mode for the focused section.
-- `u` (or `Esc`): unselect currently selected piece and restore cursor to its origin square, collapse an expanded panel section, return focus from panel to board, or close open modal.
-- `m`: switch mode (`HvH`, `EvH` White, `EvH` Black, `EvE`).
-- `p` / `n` / `[` / `]`: pause/resume `EvE`, single-step paused `EvE`, adjust `EvE` move delay.
-- `f`: flip board perspective; `r`: restart match; `?`: keymap help; `q` / `Ctrl-C`: cancel worker and restore terminal cleanly.
+- Cell boards (Chess & Shogi) keep `grid_lines = true` across every supported viewport (`min_viewport_for(8, 8) == (30, 21)`) and shade dark squares with `Color::Indexed(236)` without bleeding onto borders or headers. Shogi distinguishes Sente (bold white), Gote (cyan), and promoted pieces (yellow/magenta bold + `+` prefix) with verified single-width zero-tofu glyphs.
+- Intersection boards (Go `9x9`/`13x13`/`19x19`) draw clean box perimeters (`┌┬┐├┼┤└┴┘`), hoshi star points (`╋`) on empty intersections, high-contrast Black (`●` cyan) vs White (`○` white) stones, last-played stone highlights, and aligned multi-digit rank labels.
+- Responsive right panels (`panel.rs`, `panel_views.rs`, `panel_expanded.rs`, `panel_format.rs`) appear when width leaves `>= 26` columns + 1-col gap beside the board and reset focus to `Board` when hidden.
 
-## 5. Layout & Shading Invariants
+## 5. Strict Memory Management & Resource Contract
 
-- Cell-based boards keep `grid_lines = true` at every supported viewport (`bh = 1 + rows*(ch+1) + 1`, `bw = 3 + 1 + cols*(cw+1)`). For `8x8` chess, `min_viewport_for(8, 8) = (30, 21)`; smaller viewports show `Too small` with the exact minimum and exit cleanly on `q`.
-- Dark squares are shaded across every cell (empty fills, sprites, glyphs, and markers) with `Color::Indexed(236)`; light squares and grid borders keep `Color::Default`.
-- When viewport width leaves at least `26` columns plus a 1-column gap beside the gridded board, the four-section right panel (`src/tui/panel.rs`, `panel_views.rs`, `panel_expanded.rs`, `panel_format.rs`) renders side-by-side centered; narrower viewports hide it and reset focus to `Board`.
-
-## 6. Strict Memory Management & Resource Contract
-
-- **Zero external crates:** `Cargo.toml` uses pure Rust `std` and POSIX libc FFI (`termios`, `ioctl`, `poll`, signal handlers) so builds are offline-safe and binaries stay minimal.
-- **Zero allocation in search/movegen hot paths:** `ActionList<256>` (internal chess movegen) and `ActionList<MAX_GAME_ACTIONS>` (`640`, game-level API supporting Chess/Go/Shogi) are stack-allocated; make/unmake returns a `Copy` `UndoEntry` kept on the call stack during tree search.
-- **Bounded Transposition Table:** Single contiguous power-of-2 allocation sized strictly from `--tt-mb` (default 16 MiB, clamped to `1..=64` MiB); never grows.
-- **Zero steady-state allocation in TUI repainting:** `ScreenBuffer` clamps dimensions to `<= 512x256`, owns reusable `front`/`back` cell grids and a single pre-reserved ANSI byte output buffer, and emits only changed cell diffs per frame.
-- **Non-blocking single-flight lazy agent worker:** `MatchSession` is the single canonical owner of `Player` objects (zero agent memory allocated in `HvH`). On an agent turn, `AgentWorker` checks out at most one `Box<dyn Player>` to one lazily spawned background thread monitored via dual-generation (`session_gen`/`turn_gen`) + per-request `AtomicBool` cancellation every 2048 nodes, returning the player cleanly on completion/turn-cancel or dropping stale runs on session reset/quit.
-- **Deterministic teardown:** `TerminalGuard` RAII is armed before entering alternate screen, detects PTY EOF/hangup (`POLLHUP`/`POLLERR`/0-byte read) without spinning, and restores original `termios`, signal handlers, cursor visibility, and primary screen on normal exit, signals, and panics.
+- **Zero external crates:** Pure Rust `std` and POSIX libc FFI (`termios`, `ioctl`, `poll`, signal handlers).
+- **Zero steady-state allocation:** Stack-allocated `ActionList<MAX_GAME_ACTIONS>` (`640`), `InlineText<N>`, `DropList`, pure zero-alloc `next_wrapped_slice` prose wrapper, and persistent `ScreenBuffer` (`<= 512x256`) diff rendering verified under release `GlobalAlloc` counting across Chess, Shogi, Go, Main Menu, and Instructions (`tests/zero_alloc_hotpath.rs`).
+- **Single-flight lazy worker & deterministic teardown:** `MatchSession` owns `Box<dyn Player>` instances; `AgentWorker` checks out at most one player per turn gated by dual generations + `AtomicBool` cancellation; `TerminalGuard` RAII restores `termios`, cursor, and primary screen on exit, EOF/HUP, signals, and panics.
